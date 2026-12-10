@@ -1,13 +1,26 @@
-# pdf2doc
+# conv
 
-Command-line PDF to DOCX / ODT converter for Debian.
+Convert (almost) any file to any other format on Debian, using the tools already on the
+machine (LibreOffice, ffmpeg, ImageMagick, PyMuPDF, pdf2docx, pandoc, calibre, tesseract, 7z).
+When no single tool can do a conversion, conv chains them, e.g. PDF -> DOCX -> ODT.
 
 ## Install
-    ./scripts/install-debian.sh
+    ./scripts/install-debian.sh            # apt tools + venv + ~/.local/bin/conv
+    ./scripts/install-debian.sh --minimal  # only PDF/office tools
 
 ## Use
-    .venv/bin/pdf2doc report.pdf                 # -> report.docx
-    .venv/bin/pdf2doc report.pdf -f odt          # -> report.odt
-    .venv/bin/pdf2doc *.pdf -f odt -o converted/ # batch
+    conv video.webm -t mp4               # -> video.mp4 next to the input
+    conv *.heic -t jpg -o out/           # batch, 4 files in parallel (-j N)
+    conv report.pdf -t docx              # PDF -> Word
+    conv report.pdf -t png --dpi 200     # one PNG per page
+    conv notes.md -t pdf
+    conv data.json -t xlsx
+    conv photo.png                       # list what it can become
+    conv report.pdf -t odt -n            # show the route, don't convert
+    conv --formats                       # every supported conversion
+    conv --doctor                        # installed / missing converters
 
-Read `docs/` before changing anything.
+Existing outputs are never overwritten unless you pass `-y`.
+`pdf2doc FILE.pdf [-f docx|odt]` still works (old command, now an alias).
+
+Read `docs/CONTEXT.md` before changing anything.

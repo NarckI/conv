@@ -3,14 +3,18 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pdf2doc"
-version = "0.1.0"
-description = "Convert PDF to DOCX or ODT on Debian"
-requires-python = ">=3.9"
-dependencies = ["pdf2docx>=0.5.8"]
+name = "conv"
+version = "0.2.0"
+description = "Convert (almost) any file to any other format on Debian, using local tools"
+requires-python = ">=3.11"
+dependencies = ["pdf2docx>=0.5.8", "pymupdf", "pymupdf4llm", "PyYAML", "markdown"]
+
+[project.optional-dependencies]
+test = ["pytest"]
 
 [project.scripts]
-pdf2doc = "pdf2doc.cli:main"
+conv = "conv.cli:main"
+pdf2doc = "conv.cli:pdf2doc_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
