@@ -22,5 +22,3 @@ When no single tool can do a conversion, conv chains them, e.g. PDF -> DOCX -> O
 
 Existing outputs are never overwritten unless you pass `-y`.
 `pdf2doc FILE.pdf [-f docx|odt]` still works (old command, now an alias).
-
-Read `docs/CONTEXT.md` before changing anything.
