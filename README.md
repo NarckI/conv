@@ -1,6 +1,8 @@
 # conv
 
-[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/narck)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/narck) [![GCash / Maya](https://img.shields.io/badge/GCash%20%2F%20Maya-QR-007DFE)](.github/gcash-qr.png)
+
+**Pinoy?** Tip via GCash or Maya: scan the [QR code](.github/gcash-qr.png) with your GCash, Maya or bank app.
 
 Convert (almost) any file to any other format on Linux, macOS and Windows, using the tools already on the
 machine (LibreOffice, ffmpeg, ImageMagick, PyMuPDF, pdf2docx, pandoc, calibre, tesseract, 7z).
