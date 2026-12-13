@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import sys
 import time
@@ -13,6 +14,8 @@ from .backends import ALL, ConversionError, Options
 from .engine import convert, plan
 from .formats import FAMILIES, canon, family, split_name
 from .router import Router
+from .system import WINDOWS, install_all_hint, install_hint, os_name
+from .updater import Notice, check as check_update, update as do_update
 
 EPILOG = """examples:
   conv video.webm -t mp4            convert one file
@@ -24,6 +27,7 @@ EPILOG = """examples:
   conv report.pdf -t odt -n         show the route without converting
   conv --formats                    every format and its targets
   conv --doctor                     which tools are installed / missing
+  conv --update                     update conv itself from GitHub
 """
 
 
@@ -36,12 +40,15 @@ def cmd_doctor(router: Router) -> int:
     print("Converters:\n")
     for b in ALL:
         mark = "ok " if b.name in have else "-- "
-        hint = "" if b.name in have else f"   install: {b.apt}"
+        hint = "" if b.name in have else f"   install: {install_hint(b.name) or b.apt}"
         print(f"  {mark} {b.name:16} {b.about}{hint}")
-    missing = [b.apt for b in ALL if b.name not in have and not b.apt.startswith("(")]
-    if missing:
-        print(f"\nInstall the missing ones with:\n  sudo apt install {' '.join(sorted(set(missing)))}")
-    print(f"\n{len(router.all_formats())} formats available.")
+    missing = [b.name for b in ALL if b.name not in have]
+    cmds = install_all_hint(missing)
+    if cmds:
+        print("\nInstall the missing ones with:")
+        for c in cmds:
+            print(f"  {c}")
+    print(f"\n{len(router.all_formats())} formats available ({os_name()}, conv {__version__}).")
     return 0
 
 
@@ -94,9 +101,42 @@ def main(argv=None) -> int:
     p.add_argument("-v", "--verbose", action="store_true", help="print the commands being run")
     p.add_argument("--formats", action="store_true", help="list every supported conversion")
     p.add_argument("--doctor", action="store_true", help="show installed and missing converters")
+    p.add_argument("--update", action="store_true", help="update conv to the latest version on GitHub")
+    p.add_argument("--check-update", action="store_true", help="only check whether an update exists")
     p.add_argument("-V", "--version", action="version", version=f"conv {__version__}")
     a = p.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # odd file names must not crash a Windows console
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
 
+    if a.update:
+        return do_update()
+    if a.check_update:
+        return check_update()
+    if WINDOWS:
+        a.files = expand_globs(a.files)
+
+    notice = Notice()
+    try:
+        return run(p, a)
+    finally:
+        notice.finish()
+
+
+def expand_globs(files: list[Path]) -> list[Path]:
+    """cmd.exe and PowerShell pass `*.png` through unexpanded: do it here."""
+    out: list[Path] = []
+    for f in files:
+        s = str(f)
+        if any(c in s for c in "*?[") and not f.exists():
+            hits = sorted(glob.glob(s))
+            out += [Path(h) for h in hits] or [f]
+        else:
+            out.append(f)
+    return out
+
+
+def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     router = Router()
     if a.doctor:
         return cmd_doctor(router)

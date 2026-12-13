@@ -1,11 +1,12 @@
 """Backend interface shared by every converter."""
 from __future__ import annotations
 
-import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from ..system import find
 
 
 class ConversionError(Exception):
@@ -38,11 +39,11 @@ class Edge:
 class Backend:
     name = "base"
     needs: tuple[str, ...] = ()     # executables
-    apt: str = ""                   # Debian package hint
+    apt: str = ""                   # label for non-system deps, e.g. "(pip) pymupdf"
     about = ""
 
     def available(self) -> bool:
-        return all(shutil.which(n) for n in self.needs)
+        return all(find(n) for n in self.needs)
 
     def edges(self) -> list[Edge]:
         raise NotImplementedError
@@ -65,7 +66,7 @@ def run(cmd: list, opts: Options, timeout: int = 3600, cwd=None, env=None) -> su
     if opts.verbose:
         print("  $ " + " ".join(str(c) for c in cmd), flush=True)
     try:
-        r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, errors="replace",
+        r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise ConversionError(f"{Path(str(cmd[0])).name} timed out after {timeout}s")

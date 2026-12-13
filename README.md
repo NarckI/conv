@@ -1,12 +1,37 @@
 # conv
 
-Convert (almost) any file to any other format on Debian, using the tools already on the
+Convert (almost) any file to any other format on Linux, macOS and Windows, using the tools already on the
 machine (LibreOffice, ffmpeg, ImageMagick, PyMuPDF, pdf2docx, pandoc, calibre, tesseract, 7z).
 When no single tool can do a conversion, conv chains them, e.g. PDF -> DOCX -> ODT.
 
 ## Install
+Clone the repo first (`git clone https://github.com/NarckI/conv.git && cd conv`), then:
+
+**Debian / Ubuntu**
+
     ./scripts/install-debian.sh            # apt tools + venv + ~/.local/bin/conv
     ./scripts/install-debian.sh --minimal  # only PDF/office tools
+
+**macOS** (needs [Homebrew](https://brew.sh))
+
+    ./scripts/install-macos.sh             # brew tools + venv + conv on your PATH
+    ./scripts/install-macos.sh --minimal
+
+**Windows 10/11** (PowerShell; uses winget)
+
+    powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+    powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Minimal
+
+The converters (LibreOffice, ffmpeg, ImageMagick, ...) are found on PATH or in their usual
+install folders (`C:\Program Files\...`, `/Applications/...`), so GUI installers work too.
+`conv --doctor` lists what's missing and the exact install command for your OS.
+
+## Update
+    conv --update          # pull the latest version from GitHub
+    conv --check-update    # only check
+
+conv also checks GitHub once a day and prints a one-line note after a run when a newer
+version is out. Turn that off with `CONV_NO_UPDATE_CHECK=1`.
 
 ## Use
     conv video.webm -t mp4               # -> video.mp4 next to the input

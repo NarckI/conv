@@ -1,6 +1,7 @@
 """Run a conversion route for one file: temp workspace, step by step, then move results out."""
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -16,6 +17,17 @@ class Result:
     src: Path
     outputs: list[Path]
     route: list[Edge]
+
+
+def _link(target: Path, link: Path) -> None:
+    """Symlink, or hard link / copy where symlinks need admin rights (Windows)."""
+    try:
+        link.symlink_to(target)
+    except OSError:
+        try:
+            os.link(target, link)
+        except OSError:
+            shutil.copy2(target, link)
 
 
 def plan(router: Router, src: Path, target: str) -> list[Edge]:
@@ -58,7 +70,7 @@ def convert(router: Router, src: Path, target: str, out_dir: Path | None = None,
         raise ConversionError(f"{single} already exists (use -y to overwrite)")
 
     stem = split_name(src)[0]
-    with tempfile.TemporaryDirectory(prefix="conv-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="conv-", ignore_cleanup_errors=True) as tmp:
         cur = src.resolve()
         produced: list[Path] = []
         for i, edge in enumerate(route):
@@ -69,7 +81,7 @@ def convert(router: Router, src: Path, target: str, out_dir: Path | None = None,
             if split_name(cur)[1] != edge.src and canon(split_name(cur)[1]) == edge.src:
                 # e.g. photo.jpeg -> give the backend photo.jpg (tools pick format by suffix)
                 alias = step_dir / f"in-{stem}.{edge.src}"
-                alias.symlink_to(cur)
+                _link(cur, alias)
                 cur = alias
             try:
                 produced = edge.backend.convert(cur, dst, opts)

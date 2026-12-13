@@ -1,12 +1,12 @@
 """LibreOffice headless: office documents, spreadsheets, slides, drawings."""
 from __future__ import annotations
 
-import os
 import queue
 import shutil
 import tempfile
 from pathlib import Path
 
+from ..system import cache_dir, find
 from .base import Backend, ConversionError, Options, run
 
 WRITER_IN = "doc docx docm odt ott fodt rtf txt html wpd wps pages".split()
@@ -33,7 +33,7 @@ class LibreOffice(Backend):
         self._profiles: queue.Queue | None = None
 
     def _bin(self):
-        return shutil.which("soffice") or shutil.which("libreoffice")
+        return find("soffice") or find("libreoffice")
 
     def available(self):
         return bool(self._bin())
@@ -51,9 +51,9 @@ class LibreOffice(Backend):
         # One profile dir per concurrent worker: parallel soffice runs on one profile collide.
         if self._profiles is None:
             self._profiles = queue.Queue()
-            base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "conv"
+            base = cache_dir()
             for i in range(16):
-                self._profiles.put(str(base / f"lo-profile-{i}"))
+                self._profiles.put(base / f"lo-profile-{i}")
         return self._profiles.get()
 
     def convert(self, src, dst, opts: Options):
@@ -68,8 +68,8 @@ class LibreOffice(Backend):
             filt = "png"
         prof = self._profile()
         try:
-            with tempfile.TemporaryDirectory(prefix="conv-lo-") as tmp:
-                cmd = [self._bin(), f"-env:UserInstallation=file://{prof}", "--headless", "--norestore"]
+            with tempfile.TemporaryDirectory(prefix="conv-lo-", ignore_cleanup_errors=True) as tmp:
+                cmd = [self._bin(), f"-env:UserInstallation={prof.as_uri()}", "--headless", "--norestore"]
                 if s in IMPORT_FILTERS:
                     cmd.append(f"--infilter={IMPORT_FILTERS[s]}")
                 cmd += ["--convert-to", filt, "--outdir", tmp, src]

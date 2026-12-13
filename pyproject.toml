@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conv"
-version = "0.2.0"
-description = "Convert (almost) any file to any other format on Debian, using local tools"
+dynamic = ["version"]
+description = "Convert (almost) any file to any other format on Linux, macOS and Windows, using local tools"
 requires-python = ">=3.11"
 dependencies = ["pdf2docx>=0.5.8", "pymupdf", "pymupdf4llm", "PyYAML", "markdown"]
 
@@ -15,6 +15,9 @@ test = ["pytest"]
 [project.scripts]
 conv = "conv.cli:main"
 pdf2doc = "conv.cli:pdf2doc_main"
+
+[tool.setuptools.dynamic]
+version = {attr = "conv.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

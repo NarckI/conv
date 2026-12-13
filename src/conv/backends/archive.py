@@ -5,20 +5,20 @@ import csv
 import importlib.util
 import io
 import json
-import shutil
 import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
 
 from ..formats import split_name
+from ..system import find
 from .base import Backend, ConversionError, Options, expect, run
 
 TAR_MODES = {"tar": "", "tar.gz": "gz", "tar.bz2": "bz2", "tar.xz": "xz"}
 
 
 def _seven():
-    return shutil.which("7z") or shutil.which("7zz")
+    return find("7z") or find("7zz")
 
 
 class Archive(Backend):

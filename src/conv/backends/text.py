@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import importlib.util
-import shutil
 import subprocess
 from functools import lru_cache
 
+from ..system import find
 from .base import Backend, Options, expect, run
 
 # ext -> pandoc format name
@@ -20,8 +20,9 @@ PDF_ENGINES = ("typst", "weasyprint", "wkhtmltopdf", "pdflatex", "xelatex", "lua
 @lru_cache(maxsize=None)
 def _pandoc_list(kind: str) -> set[str]:
     try:
-        out = subprocess.run(["pandoc", f"--list-{kind}-formats"], capture_output=True, text=True).stdout
-    except OSError:
+        out = subprocess.run([find("pandoc"), f"--list-{kind}-formats"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace").stdout
+    except (OSError, TypeError):
         return set()
     return set(out.split())
 
@@ -37,15 +38,15 @@ class Pandoc(Backend):
         src = [e for e, f in PANDOC_FMT.items() if f and f in ins]
         dst = [e for e, f in PANDOC_FMT.items() if f and f in outs]
         e = self._e(src, dst, 1)
-        if any(shutil.which(x) for x in PDF_ENGINES):
+        if any(find(x) for x in PDF_ENGINES):
             e += self._e(src, ["pdf"], 1.5)
         return e
 
     def convert(self, src, dst, opts: Options):
         s, d = src.suffix[1:].lower(), dst.suffix[1:].lower()
-        cmd = ["pandoc", "-f", PANDOC_FMT[s], "-s", "--resource-path", str(src.parent), "-o", dst, src]
+        cmd = [find("pandoc"), "-f", PANDOC_FMT[s], "-s", "--resource-path", str(src.parent), "-o", dst, src]
         if d == "pdf":
-            eng = next(x for x in PDF_ENGINES if shutil.which(x))
+            eng = next(x for x in PDF_ENGINES if find(x))
             cmd[1:1] = [f"--pdf-engine={eng}"]
         else:
             cmd[3:3] = ["-t", "gfm" if d == "md" else PANDOC_FMT[d]]
@@ -60,7 +61,7 @@ class MarkdownLib(Backend):
     about = "markdown -> html fallback when pandoc is not installed"
 
     def available(self):
-        return importlib.util.find_spec("markdown") is not None and not shutil.which("pandoc")
+        return importlib.util.find_spec("markdown") is not None and not find("pandoc")
 
     def edges(self):
         return self._e(["md"], ["html"], 1.2)
@@ -94,7 +95,7 @@ class Calibre(Backend):
         return e
 
     def convert(self, src, dst, opts: Options):
-        run(["ebook-convert", src, dst], opts)
+        run([find("ebook-convert"), src, dst], opts)
         return expect(dst)
 
 
@@ -108,5 +109,5 @@ class Tesseract(Backend):
         return self._e("png jpg tiff bmp pnm gif webp".split(), ["txt"], 2)
 
     def convert(self, src, dst, opts: Options):
-        run(["tesseract", src, dst.with_suffix(""), "-l", opts.extra.get("lang", "eng")], opts)
+        run([find("tesseract"), src, dst.with_suffix(""), "-l", opts.extra.get("lang", "eng")], opts)
         return expect(dst)

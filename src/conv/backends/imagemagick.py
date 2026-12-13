@@ -1,11 +1,11 @@
 """ImageMagick: raster image formats (formats detected from `magick -list format`)."""
 from __future__ import annotations
 
-import shutil
 import subprocess
 from functools import lru_cache
 
 from ..formats import FAMILIES
+from ..system import find
 from .base import Backend, Options, expect, run
 
 # magick format name -> our extension
@@ -15,7 +15,7 @@ NO_ALPHA = {"jpg", "bmp", "pcx", "ppm", "pgm", "pbm", "pnm", "jp2"}
 
 
 def _bin():
-    return shutil.which("magick") or shutil.which("convert")
+    return find("magick") or find("convert")  # find() never returns convert on Windows
 
 
 @lru_cache(maxsize=1)
@@ -23,7 +23,8 @@ def _formats() -> tuple[set[str], set[str]]:
     exts = set(FAMILIES["image"])
     rd, wr = set(), set()
     try:
-        out = subprocess.run([_bin(), "-list", "format"], capture_output=True, text=True).stdout
+        out = subprocess.run([_bin(), "-list", "format"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace").stdout
     except (OSError, TypeError):
         return rd, wr
     for ln in out.splitlines():

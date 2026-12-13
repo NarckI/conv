@@ -1,0 +1,256 @@
+"""Self-update from GitHub, plus a once-a-day "new version available" notice.
+
+Two kinds of install:
+- a git clone (the install scripts make one): `git pull`, then reinstall only if pyproject.toml changed;
+- anything else (zip download, pip): `pip install --upgrade` from the GitHub zip of the main branch.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+from . import __version__
+from .system import WINDOWS, cache_dir
+
+REPO = "NarckI/conv"
+BRANCH = "main"
+VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/src/conv/__init__.py"
+ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
+CHECK_EVERY = 24 * 3600
+STATE_FILE = "update.json"
+LAUNCHERS = ("conv.exe", "pdf2doc.exe")
+
+
+class UpdateError(Exception):
+    pass
+
+
+def parse_version(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+
+
+def is_newer(remote: str, local: str = __version__) -> bool:
+    return parse_version(remote) > parse_version(local)
+
+
+def fetch_latest(timeout: float = 5) -> str:
+    req = urllib.request.Request(VERSION_URL, headers={"User-Agent": f"conv/{__version__}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read(64 * 1024).decode("utf-8", "replace")
+    except OSError as e:
+        raise UpdateError(f"can't reach GitHub: {getattr(e, 'reason', e)}") from e
+    m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', text)
+    if not m:
+        raise UpdateError("couldn't read the latest version number")
+    return m.group(1)
+
+
+def repo_root() -> Path | None:
+    """The git checkout conv runs from (editable install), or None."""
+    root = Path(__file__).resolve().parents[2]
+    if (root / ".git").exists() and (root / "pyproject.toml").is_file():
+        return root
+    return None
+
+
+# -- state (last check) ------------------------------------------------------
+def _state_path() -> Path:
+    return cache_dir() / STATE_FILE
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(_state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(latest: str) -> None:
+    try:
+        p = _state_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"checked": time.time(), "latest": latest}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+# -- helpers -----------------------------------------------------------------
+def _git(root: Path, *args: str) -> str:
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise UpdateError(f"git {args[0]} failed: {(r.stderr or r.stdout).strip()}")
+    return r.stdout.strip()
+
+
+def _hash(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else ""
+
+
+def _scripts_dir() -> Path:
+    return Path(sys.executable).parent
+
+
+def _move_launchers_aside() -> list[tuple[Path, Path]]:
+    """Windows can't overwrite a running .exe but can rename it: free the name for pip."""
+    moved = []
+    if not WINDOWS:
+        return moved
+    for n in LAUNCHERS:
+        p = _scripts_dir() / n
+        old = p.with_name(n + ".old")
+        if p.exists():
+            try:
+                old.unlink(missing_ok=True)
+                p.rename(old)
+                moved.append((p, old))
+            except OSError:
+                pass
+    return moved
+
+
+def cleanup_old_launchers() -> None:
+    if WINDOWS:
+        for n in LAUNCHERS:
+            try:
+                (_scripts_dir() / (n + ".old")).unlink(missing_ok=True)
+            except OSError:
+                pass  # still running from the previous update; next time
+
+
+def _pip(*args: str) -> None:
+    moved = _move_launchers_aside()
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *args],
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        for p, old in moved:  # put the old launchers back
+            if not p.exists():
+                try:
+                    old.rename(p)
+                except OSError:
+                    pass
+        raise UpdateError("pip install failed (see above)")
+
+
+# -- commands ----------------------------------------------------------------
+def check(out=print) -> int:
+    """Print whether a newer version exists. Exit code 0 = up to date, 10 = update available."""
+    try:
+        latest = fetch_latest()
+    except UpdateError as e:
+        out(f"error: {e}")
+        return 1
+    save_state(latest)
+    root = repo_root()
+    behind = 0
+    if root and shutil.which("git"):
+        try:
+            _git(root, "fetch", "--quiet")
+            behind = int(_git(root, "rev-list", "--count", "HEAD..@{u}") or 0)
+        except (UpdateError, ValueError):
+            behind = 0
+    if is_newer(latest):
+        out(f"conv {latest} is available (you have {__version__}). Run: conv --update")
+        return 10
+    if behind:
+        out(f"conv {__version__}: {behind} new commit(s) on GitHub. Run: conv --update")
+        return 10
+    out(f"conv {__version__} is up to date.")
+    return 0
+
+
+def update(out=print) -> int:
+    root = repo_root()
+    try:
+        if root and shutil.which("git"):
+            return _update_git(root, out)
+        return _update_pip(out)
+    except UpdateError as e:
+        out(f"error: {e}")
+        return 1
+
+
+def _update_git(root: Path, out) -> int:
+    out(f"Updating the git checkout in {root} ...")
+    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch != BRANCH:
+        raise UpdateError(f"checkout is on branch '{branch}', not '{BRANCH}'; switch with `git checkout {BRANCH}`")
+    if _git(root, "status", "--porcelain", "--untracked-files=no"):
+        raise UpdateError(f"{root} has uncommitted changes; commit or stash them first")
+    _git(root, "fetch", "--quiet")
+    if int(_git(root, "rev-list", "--count", "HEAD..@{u}") or 0) == 0:
+        out(f"conv {__version__} is already up to date.")
+        return 0
+    before_head = _git(root, "rev-parse", "--short", "HEAD")
+    before = _hash(root / "pyproject.toml")
+    _git(root, "pull", "--ff-only", "--quiet")
+    after_head = _git(root, "rev-parse", "--short", "HEAD")
+    if _hash(root / "pyproject.toml") != before:
+        out("Dependencies or commands changed: reinstalling ...")
+        _pip("-e", str(root))
+    new = _read_local_version(root)
+    save_state(new)
+    out(f"Updated conv {__version__} -> {new} ({before_head}..{after_head}).")
+    return 0
+
+
+def _update_pip(out) -> int:
+    latest = fetch_latest()
+    save_state(latest)
+    if not is_newer(latest):
+        out(f"conv {__version__} is already up to date.")
+        return 0
+    out(f"Installing conv {latest} from GitHub ...")
+    _pip("--upgrade", ZIP_URL)
+    out(f"Updated conv {__version__} -> {latest}.")
+    return 0
+
+
+def _read_local_version(root: Path) -> str:
+    try:
+        text = (root / "src" / "conv" / "__init__.py").read_text(encoding="utf-8")
+        return re.search(r'__version__\s*=\s*["\']([^"\']+)', text).group(1)
+    except (OSError, AttributeError):
+        return "?"
+
+
+# -- background notice ---------------------------------------------------------
+class Notice:
+    """Refresh the cached latest version at most once a day; tell the user at the end of a run."""
+
+    def __init__(self):
+        self.enabled = not os.environ.get("CONV_NO_UPDATE_CHECK") and sys.stderr.isatty()
+        self.thread: threading.Thread | None = None
+        if not self.enabled:
+            return
+        cleanup_old_launchers()
+        if time.time() - load_state().get("checked", 0) > CHECK_EVERY:
+            self.thread = threading.Thread(target=self._refresh, daemon=True)
+            self.thread.start()
+
+    @staticmethod
+    def _refresh():
+        try:
+            save_state(fetch_latest(timeout=3))
+        except UpdateError:
+            save_state(load_state().get("latest", __version__))  # offline: try again tomorrow
+
+    def finish(self):
+        if not self.enabled:
+            return
+        if self.thread:
+            self.thread.join(timeout=1.0)
+        latest = load_state().get("latest")
+        if latest and is_newer(latest):
+            print(f"\nconv {latest} is available (you have {__version__}). Run: conv --update",
+                  file=sys.stderr)

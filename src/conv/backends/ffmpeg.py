@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 from functools import lru_cache
 
+from ..system import find
 from .base import Backend, Options, expect, run
 
 VIDEO = "mp4 mkv webm mov avi flv wmv m4v mpeg ts 3gp ogv".split()
@@ -45,8 +46,9 @@ GIF = ["-vf", "fps=12,scale='min(640,iw)':-1:flags=lanczos,split[a][b];[a]palett
 @lru_cache(maxsize=1)
 def _encoders() -> set[str]:
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
-    except OSError:
+        out = subprocess.run([find("ffmpeg"), "-hide_banner", "-encoders"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace").stdout
+    except (OSError, TypeError):
         return set()
     return {ln.split()[1] for ln in out.splitlines() if len(ln.split()) > 1 and ln.startswith(" ")}
 
@@ -85,7 +87,7 @@ class FFmpeg(Backend):
             args = ["-vn"] + AUDIO_ARGS[d]
         else:
             args = VIDEO_ARGS.get(d, [])
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src,
+        cmd = [find("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src,
                *_drop_missing(list(args)), dst]
         run(cmd, opts, timeout=24 * 3600)
         return expect(dst)
