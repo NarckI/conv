@@ -93,9 +93,9 @@ def test_pip_update_skips_when_current(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "_pip", lambda *a: calls.append(a))
     out = []
     assert updater.update(out.append) == 0 and not calls and "up to date" in out[0]
-    monkeypatch.setattr(updater, "fetch_latest", lambda timeout=5: "99.0.0")
+    monkeypatch.setattr(updater, "fetch_latest", lambda timeout=5: "v99.0.0")
     assert updater.update(out.append) == 0
-    assert calls == [("--upgrade", updater.ZIP_URL)]
+    assert calls == [("--upgrade", updater.zip_url("v99.0.0"))]
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="needs git")
@@ -117,20 +117,33 @@ def test_git_update(monkeypatch, tmp_path):
 
     monkeypatch.setattr(updater, "cache_dir", lambda: tmp_path / "cache")
     monkeypatch.setattr(updater, "repo_root", lambda: user)
+    latest = ["v0.3.0"]
+    monkeypatch.setattr(updater, "fetch_latest", lambda timeout=5: latest[0])
     pips = []
     monkeypatch.setattr(updater, "_pip", lambda *a: pips.append(a))
     out = []
+
+    def release(tag, path="src/conv/__init__.py", text=None):
+        (dev / path).write_text(text or f'__version__ = "{tag[1:]}"\n')
+        g("commit", "-qam", tag, cwd=dev)
+        g("tag", tag, cwd=dev)
+        g("push", "-q", "--tags", "origin", "main", cwd=dev)
+        latest[0] = tag
+
     assert updater.update(out.append) == 0 and "already up to date" in out[-1]
 
-    (dev / "src/conv/__init__.py").write_text('__version__ = "0.4.0"\n')
-    g("commit", "-qam", "two", cwd=dev); g("push", "-q", cwd=dev)
+    release("v0.4.0")
+    (dev / "later.txt").write_text("unreleased")      # commit after the release: must not be pulled
+    g("add", ".", cwd=dev); g("commit", "-qm", "wip", cwd=dev); g("push", "-q", cwd=dev)
     assert updater.update(out.append) == 0
     assert "-> 0.4.0" in out[-1] and not pips          # pyproject unchanged: no reinstall
     assert "0.4.0" in (user / "src/conv/__init__.py").read_text()
+    assert not (user / "later.txt").exists()
 
-    (dev / "pyproject.toml").write_text("b\n")
-    g("commit", "-qam", "three", cwd=dev); g("push", "-q", cwd=dev)
+    release("v0.5.0", "pyproject.toml", "b\n")
     assert updater.update(out.append) == 0 and pips == [("-e", str(user))]
+    assert (user / "later.txt").exists()
 
+    latest[0] = "v0.6.0"
     (user / "pyproject.toml").write_text("local edit\n")
     assert updater.update(out.append) == 1 and "uncommitted" in out[-1]

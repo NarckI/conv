@@ -1,8 +1,10 @@
 """Self-update from GitHub, plus a once-a-day "new version available" notice.
 
+Updates follow GitHub *releases* (tags like v0.3.0), not every commit on main.
 Two kinds of install:
-- a git clone (the install scripts make one): `git pull`, then reinstall only if pyproject.toml changed;
-- anything else (zip download, pip): `pip install --upgrade` from the GitHub zip of the main branch.
+- a git clone (the install scripts make one): fast-forward `main` to the release tag, then
+  reinstall only if pyproject.toml changed;
+- anything else (zip download, pip): `pip install --upgrade` from the release's source zip.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -23,8 +26,7 @@ from .system import WINDOWS, cache_dir
 
 REPO = "NarckI/conv"
 BRANCH = "main"
-VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/src/conv/__init__.py"
-ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
+LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 CHECK_EVERY = 24 * 3600
 STATE_FILE = "update.json"
 LAUNCHERS = ("conv.exe", "pdf2doc.exe")
@@ -32,6 +34,10 @@ LAUNCHERS = ("conv.exe", "pdf2doc.exe")
 
 class UpdateError(Exception):
     pass
+
+
+def zip_url(tag: str) -> str:
+    return f"https://github.com/{REPO}/archive/refs/tags/{tag}.zip"
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -43,16 +49,22 @@ def is_newer(remote: str, local: str = __version__) -> bool:
 
 
 def fetch_latest(timeout: float = 5) -> str:
-    req = urllib.request.Request(VERSION_URL, headers={"User-Agent": f"conv/{__version__}"})
+    """Tag of the latest GitHub release, e.g. 'v0.3.0'."""
+    req = urllib.request.Request(LATEST_URL, headers={"User-Agent": f"conv/{__version__}",
+                                                      "Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            text = r.read(64 * 1024).decode("utf-8", "replace")
-    except OSError as e:
+            data = json.loads(r.read(1024 * 1024).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise UpdateError("no releases published on GitHub yet") from e
+        raise UpdateError(f"GitHub answered HTTP {e.code}") from e
+    except (OSError, ValueError) as e:
         raise UpdateError(f"can't reach GitHub: {getattr(e, 'reason', e)}") from e
-    m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', text)
-    if not m:
-        raise UpdateError("couldn't read the latest version number")
-    return m.group(1)
+    tag = data.get("tag_name") if isinstance(data, dict) else None
+    if not tag:
+        raise UpdateError("couldn't read the latest release")
+    return tag
 
 
 def repo_root() -> Path | None:
@@ -151,19 +163,8 @@ def check(out=print) -> int:
         out(f"error: {e}")
         return 1
     save_state(latest)
-    root = repo_root()
-    behind = 0
-    if root and shutil.which("git"):
-        try:
-            _git(root, "fetch", "--quiet")
-            behind = int(_git(root, "rev-list", "--count", "HEAD..@{u}") or 0)
-        except (UpdateError, ValueError):
-            behind = 0
     if is_newer(latest):
         out(f"conv {latest} is available (you have {__version__}). Run: conv --update")
-        return 10
-    if behind:
-        out(f"conv {__version__}: {behind} new commit(s) on GitHub. Run: conv --update")
         return 10
     out(f"conv {__version__} is up to date.")
     return 0
@@ -187,19 +188,23 @@ def _update_git(root: Path, out) -> int:
         raise UpdateError(f"checkout is on branch '{branch}', not '{BRANCH}'; switch with `git checkout {BRANCH}`")
     if _git(root, "status", "--porcelain", "--untracked-files=no"):
         raise UpdateError(f"{root} has uncommitted changes; commit or stash them first")
-    _git(root, "fetch", "--quiet")
-    if int(_git(root, "rev-list", "--count", "HEAD..@{u}") or 0) == 0:
-        out(f"conv {__version__} is already up to date.")
+    tag = fetch_latest()
+    save_state(tag)
+    if not is_newer(tag):
+        out(f"conv {__version__} is already up to date (latest release: {tag}).")
         return 0
+    _git(root, "fetch", "--quiet", "--tags", "origin")
     before_head = _git(root, "rev-parse", "--short", "HEAD")
     before = _hash(root / "pyproject.toml")
-    _git(root, "pull", "--ff-only", "--quiet")
+    try:
+        _git(root, "merge", "--ff-only", "--quiet", tag)
+    except UpdateError:
+        raise UpdateError(f"local '{BRANCH}' has commits that aren't in {tag}; can't fast-forward") from None
     after_head = _git(root, "rev-parse", "--short", "HEAD")
     if _hash(root / "pyproject.toml") != before:
         out("Dependencies or commands changed: reinstalling ...")
         _pip("-e", str(root))
     new = _read_local_version(root)
-    save_state(new)
     out(f"Updated conv {__version__} -> {new} ({before_head}..{after_head}).")
     return 0
 
@@ -211,7 +216,7 @@ def _update_pip(out) -> int:
         out(f"conv {__version__} is already up to date.")
         return 0
     out(f"Installing conv {latest} from GitHub ...")
-    _pip("--upgrade", ZIP_URL)
+    _pip("--upgrade", zip_url(latest))
     out(f"Updated conv {__version__} -> {latest}.")
     return 0
 
@@ -241,7 +246,7 @@ class Notice:
     @staticmethod
     def _refresh():
         try:
-            save_state(fetch_latest(timeout=3))
+            save_state(fetch_latest(timeout=3))  # rate limit is 60/hour; we ask once a day
         except UpdateError:
             save_state(load_state().get("latest", __version__))  # offline: try again tomorrow
 

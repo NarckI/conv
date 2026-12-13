@@ -27,9 +27,10 @@ install folders (`C:\Program Files\...`, `/Applications/...`), so GUI installers
 `conv --doctor` lists what's missing and the exact install command for your OS.
 
 ## Update
-    conv --update          # pull the latest version from GitHub
+    conv --update          # install the latest GitHub release
     conv --check-update    # only check
 
+Updates follow [releases](https://github.com/NarckI/conv/releases), not every commit.
 conv also checks GitHub once a day and prints a one-line note after a run when a newer
 version is out. Turn that off with `CONV_NO_UPDATE_CHECK=1`.
 
