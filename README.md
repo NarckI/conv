@@ -48,3 +48,6 @@ version is out. Turn that off with `CONV_NO_UPDATE_CHECK=1`.
 
 Existing outputs are never overwritten unless you pass `-y`.
 `pdf2doc FILE.pdf [-f docx|odt]` still works (old command, now an alias).
+
+## License
+[MIT](LICENSE). Note: the PDF features use [PyMuPDF](https://github.com/pymupdf/PyMuPDF), which is AGPL-3.0 (or a commercial Artifex license).
