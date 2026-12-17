@@ -8,6 +8,12 @@ Convert (almost) any file to any other format on Linux, macOS and Windows, using
 machine (LibreOffice, ffmpeg, ImageMagick, PyMuPDF, pdf2docx, pandoc, calibre, tesseract, 7z).
 When no single tool can do a conversion, conv chains them, e.g. PDF -> DOCX -> ODT.
 
+## Screenshots
+
+![Converting a Markdown file to DOCX, PDF and a PNG route](screenshots/convert.png)
+
+![conv --doctor lists the converters it found](screenshots/doctor.png)
+
 ## Install
 Clone the repo first (`git clone https://github.com/NarckI/conv.git && cd conv`), then:
 
