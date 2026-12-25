@@ -1,17 +1,23 @@
 """ImageMagick: raster image formats (formats detected from `magick -list format`)."""
 from __future__ import annotations
 
+import re
+import shutil
 import subprocess
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 
 from ..formats import FAMILIES
 from ..system import find
-from .base import Backend, Options, expect, run
+from .base import Backend, ConversionError, Options, expect, run
 
 # magick format name -> our extension
 NAME_MAP = {"JPEG": "jpg", "TIFF": "tiff", "ICO": "ico", "HEIC": "heic", "PNM": "pnm", "JP2": "jp2"}
-ANIMATED = {"gif", "webp", "tiff", "avif"}   # keep all frames when writing these
-NO_ALPHA = {"jpg", "bmp", "pcx", "ppm", "pgm", "pbm", "pnm", "jp2"}
+ANIMATED = {"gif", "webp", "tiff", "avif"}   # keep all frames when converting between these
+NO_ALPHA = {"jpg", "bmp", "pcx", "ppm", "pgm", "pbm", "pnm", "hdr"}
+ICO_SIZES = [256, 128, 64, 48, 32, 16]
+MAGIC_CHARS = re.compile(r"[%*?\[\]{}]")      # magick expands these in file names
 
 
 def _bin():
@@ -45,6 +51,26 @@ def _formats() -> tuple[set[str], set[str]]:
     return rd, wr
 
 
+def _plain(src: Path, link: Path) -> Path:
+    """Give src a name without special characters: symlink, or hard link / copy on Windows."""
+    for make in (link.symlink_to, link.hardlink_to):
+        try:
+            make(src)
+            return link
+        except OSError:
+            pass
+    shutil.copyfile(src, link)
+    return link
+
+
+def _frames(path: Path, opts: Options) -> list[tuple[int, int, str]]:
+    """(width, height, tiff subfile type) of every frame, read from the headers only."""
+    out = run([_bin(), "-ping", path, "-format", "%w %h %[tiff:subfiletype]\n", "info:"], opts,
+              timeout=600).stdout
+    rows = [(ln + " ").split(" ") for ln in out.splitlines() if ln.strip()]
+    return [(int(r[0]), int(r[1]), r[2]) for r in rows]
+
+
 class ImageMagick(Backend):
     name = "imagemagick"
     apt = "imagemagick"
@@ -56,20 +82,60 @@ class ImageMagick(Backend):
     def edges(self):
         rd, wr = _formats()
         # svg rendering via magick's internal renderer is crude; let it be a fallback
-        e = self._e(rd - {"svg"}, wr - {"svg"}, 1)
-        if "svg" in rd:
-            e += self._e(["svg"], wr - {"svg"}, 2.8)
-        return e
+        rest = sorted(rd - {"svg"})
+        svg = ["svg"] if "svg" in rd else []
+        # PNG is a little cheaper, so routes through an image (heic -> ? -> pdf) use it and not e.g. 1-bit pbm
+        return [e for dsts, extra in ((wr & {"png"}, 0), (sorted(wr - {"svg", "png"}), 0.1))
+                for e in self._e(rest, dsts, 1 + extra) + self._e(svg, dsts, 2.8 + extra)]
 
     def convert(self, src, dst, opts: Options):
-        d = dst.suffix[1:].lower()
-        inp = str(src) if d in ANIMATED else f"{src}[0]"
-        args = []
-        if d in NO_ALPHA:
-            args += ["-background", "white", "-alpha", "remove", "-alpha", "off"]
-        if d == "ico":
-            args += ["-define", "icon:auto-resize=256,128,64,48,32,16"]
-        if d == "jpg":
-            args += ["-quality", "92"]
-        run([_bin(), inp, *args, dst], opts, timeout=600)
-        return expect(dst)
+        s, d = src.suffix[1:].lower(), dst.suffix[1:].lower()
+        with tempfile.TemporaryDirectory(prefix="im-", dir=dst.parent, ignore_cleanup_errors=True) as tmp:
+            work = Path(tmp).resolve()
+            inp = src.resolve()
+            if MAGIC_CHARS.search(str(inp)):
+                inp = _plain(inp, work / f"in.{s}")
+            frames = _frames(inp, opts) if d == "ico" or s in ("ico", "tiff") else []
+            pick, args = "[0]", ["-auto-orient"]
+            if s in ANIMATED and d in ANIMATED:
+                pick = ""
+                if s in ("gif", "webp") and d in ("tiff", "avif"):
+                    args = ["-coalesce", *args]     # these can't store partial frames
+            elif s == "xcf":
+                pick, args = "", ["-background", "none", "-layers", "flatten", *args]
+            elif s == "ico" and frames:             # the best icon, not just the first
+                pick = f"[{max(range(len(frames)), key=lambda i: frames[i][0] * frames[i][1])}]"
+            elif s == "tiff" and d != "ico":        # every page (but not embedded thumbnails) becomes a file
+                pages = [str(i) for i, f in enumerate(frames) if f[2] != "REDUCEDIMAGE"]
+                pick = f"[{','.join(pages or ['0'])}]"
+            if d in NO_ALPHA:
+                args += ["-background", "white", "-alpha", "remove", "-alpha", "off"]
+            if d == "ico":
+                args += self._ico(s, frames)
+            if d == "jpg":
+                args += ["-quality", "92"]
+            if "," in pick:
+                out = ["+adjoin", f"out-%05d.{d}"]
+            else:
+                out = [f"out.{d}"]
+            run([_bin(), f"{inp}{pick}", *args, *out], opts, timeout=600, cwd=work)
+            made = sorted(work.glob(f"out*.{d}"))
+            if not made:
+                raise ConversionError(f"no output produced ({dst.name})")
+            dsts = [dst] if len(made) == 1 else [dst.with_name(f"{dst.stem}-{i}.{d}")
+                                                 for i in range(1, len(made) + 1)]
+            for m, f in zip(made, dsts):
+                expect(m)
+                shutil.move(m, f)
+        return dsts
+
+    @staticmethod
+    def _ico(s, frames) -> list[str]:
+        """Pad to a square (auto-resize would squash it) and don't blow small images up."""
+        if not frames:
+            return ["-define", "icon:auto-resize=" + ",".join(map(str, ICO_SIZES))]
+        side = max(frames[0][:2])
+        sizes = ICO_SIZES if s == "svg" else sorted({min(max(side, 16), 256), *(n for n in ICO_SIZES if n <= side)},
+                                                    reverse=True)
+        return ["-background", "none", "-gravity", "center", "-extent", f"{side}x{side}",
+                "-define", "icon:auto-resize=" + ",".join(map(str, sizes))]

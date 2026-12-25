@@ -15,7 +15,7 @@ COMPOUND = ("tar.gz", "tar.bz2", "tar.xz")
 NO_INTERMEDIATE = {"txt"}
 
 FAMILIES = {
-    "document": "doc docx docm odt ott rtf txt html wpd wps fodt pages md rst tex org epub".split(),
+    "document": "doc docx docm odt ott rtf txt html wpd wps fodt pages md rst tex org epub ipynb typ adoc textile".split(),
     "spreadsheet": "xls xlsx xlsm ods fods csv tsv numbers dbf".split(),
     "presentation": "ppt pptx odp fodp key".split(),
     "drawing": "odg vsd vsdx cdr pub".split(),
@@ -23,10 +23,14 @@ FAMILIES = {
     "image": "png jpg webp bmp gif tiff ico tga ppm pgm pbm pnm avif heic jxl psd xcf svg qoi jp2 pcx dds exr hdr".split(),
     "video": "mp4 mkv webm mov avi flv wmv m4v mpeg ts 3gp ogv".split(),
     "audio": "mp3 wav flac ogg opus m4a aac wma aiff mid".split(),
-    "ebook": "epub mobi azw3 azw fb2 cbz xps lit pdb".split(),
+    "ebook": "epub mobi azw3 azw fb2 xps lit pdb".split(),
+    "comic": "cbz cbr".split(),  # page images only: no text to turn into a document
     "archive": "zip 7z rar tar tar.gz tar.bz2 tar.xz".split(),
     "data": "json yaml toml csv tsv jsonl xml".split(),
 }
+
+_FAMILIES_OF = {e: frozenset(f for f, exts in FAMILIES.items() if e in exts)
+                for all_exts in FAMILIES.values() for e in all_exts}
 
 
 def canon(ext: str) -> str:
@@ -39,7 +43,7 @@ def split_name(path: Path) -> tuple[str, str]:
     name = path.name
     low = name.lower()
     for c in COMPOUND:
-        if low.endswith("." + c):
+        if low.endswith("." + c) and len(name) > len(c) + 1:
             return name[: -len(c) - 1], c
     suf = path.suffix
     if not suf:
@@ -47,9 +51,12 @@ def split_name(path: Path) -> tuple[str, str]:
     return name[: -len(suf)], suf[1:].lower()
 
 
+def families(ext: str) -> frozenset[str]:
+    """Every family a format belongs to (csv is both a spreadsheet and data)."""
+    return _FAMILIES_OF.get(canon(ext), frozenset({"other"}))
+
+
 def family(ext: str) -> str:
-    ext = canon(ext)
-    for fam, exts in FAMILIES.items():
-        if ext in exts:
-            return fam
-    return "other"
+    """The first family of a format, for grouping in lists."""
+    fams = families(ext)
+    return next((f for f in FAMILIES if f in fams), "other")

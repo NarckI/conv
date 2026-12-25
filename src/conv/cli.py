@@ -4,14 +4,16 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import signal
+import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 
 from . import __version__
 from .backends import ALL, ConversionError, Options
-from .engine import convert, plan
+from .engine import Batch, clean_target, convert, plan, reserve, temp_root
 from .formats import FAMILIES, canon, family, split_name
 from .router import Router
 from .system import WINDOWS, install_all_hint, install_hint, os_name
@@ -29,6 +31,22 @@ EPILOG = """examples:
   conv --doctor                     which tools are installed / missing
   conv --update                     update conv itself from GitHub
 """
+
+
+MAX_DPI = 1200  # an A4 page is already 400 MB in memory at this resolution
+GRACE = 3.0  # seconds that running jobs get to stop after Ctrl-C
+
+
+def int_between(low: int, high: int | None = None):
+    def parse(text: str) -> int:
+        try:
+            n = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"'{text}' is not a whole number") from None
+        if n < low or (high is not None and n > high):
+            raise argparse.ArgumentTypeError(f"must be {low} to {high}" if high else f"must be {low} or more")
+        return n
+    return parse
 
 
 def route_str(route) -> str:
@@ -70,7 +88,13 @@ def cmd_formats(router: Router) -> int:
 
 
 def cmd_list(router: Router, files: list[Path]) -> int:
+    bad = 0
     for f in files:
+        if not os.path.isfile(f):  # unlike Path.is_file, never raises
+            why = "is a folder, not a file" if os.path.isdir(f) else "file not found"
+            print(f"error: {f}: {why}", file=sys.stderr)
+            bad += 1
+            continue
         ext = canon(split_name(f)[1])
         tg = router.targets(ext)
         if not tg:
@@ -82,8 +106,9 @@ def cmd_list(router: Router, files: list[Path]) -> int:
             groups.setdefault(family(d), []).append(d)
         for fam, ds in groups.items():
             print(f"  {fam:13} {' '.join(ds)}")
-    print("\nuse: conv FILE -t EXT")
-    return 0
+    if bad < len(files):
+        print("\nuse: conv FILE -t EXT")
+    return 1 if bad else 0
 
 
 def main(argv=None) -> int:
@@ -93,10 +118,11 @@ def main(argv=None) -> int:
     p.add_argument("-t", "--to", metavar="EXT", help="target format, e.g. pdf, mp4, jpg, docx")
     p.add_argument("-o", "--outdir", type=Path, help="output folder (default: next to each input)")
     p.add_argument("-y", "--overwrite", action="store_true", help="replace existing outputs")
-    p.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1),
+    p.add_argument("-j", "--jobs", type=int_between(1), default=min(4, os.cpu_count() or 1),
                    help="files converted in parallel (default: %(default)s)")
     p.add_argument("-n", "--dry-run", action="store_true", help="show the route only")
-    p.add_argument("--dpi", type=int, default=150, help="resolution for PDF -> image (default: 150)")
+    p.add_argument("--dpi", type=int_between(1, MAX_DPI), default=150,
+                   help="resolution for PDF -> image (default: %(default)s)")
     p.add_argument("--lang", default="eng", help="OCR language for tesseract (default: eng)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the commands being run")
     p.add_argument("--formats", action="store_true", help="list every supported conversion")
@@ -104,7 +130,7 @@ def main(argv=None) -> int:
     p.add_argument("--update", action="store_true", help="update conv to the latest version on GitHub")
     p.add_argument("--check-update", action="store_true", help="only check whether an update exists")
     p.add_argument("-V", "--version", action="version", version=f"conv {__version__}")
-    a = p.parse_args(argv)
+    a = p.parse_intermixed_args(argv)  # allows `conv a.png -t jpg b.png`
     for stream in (sys.stdout, sys.stderr):  # odd file names must not crash a Windows console
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
@@ -118,9 +144,28 @@ def main(argv=None) -> int:
 
     notice = Notice()
     try:
-        return run(p, a)
+        code = run(p, a)
+        sys.stdout.flush()
+        return code
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+    except BrokenPipeError:  # e.g. `conv --formats | head`
+        mute_stdout()
+        return 1
     finally:
         notice.finish()
+
+
+def mute_stdout() -> None:
+    """The reader is gone: send the rest to nowhere, so Python doesn't complain while exiting."""
+    try:
+        fd = sys.stdout.fileno()
+    except (OSError, ValueError):
+        return
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, fd)
+    os.close(null)
 
 
 def expand_globs(files: list[Path]) -> list[Path]:
@@ -136,7 +181,15 @@ def expand_globs(files: list[Path]) -> list[Path]:
     return out
 
 
+def unique(files: list[Path]) -> list[Path]:
+    """Drop files that were listed twice (a.png ./a.png)."""
+    return list({f.parent.resolve() / f.name: f for f in reversed(files)}.values())[::-1]
+
+
 def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
+    root = temp_root()
+    if root:  # the converters' own temp files too
+        os.environ["TMPDIR"] = root
     router = Router()
     if a.doctor:
         return cmd_doctor(router)
@@ -145,10 +198,13 @@ def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     if not a.files:
         p.print_help()
         return 2
-    if not a.to:
+    if a.to is None:
         return cmd_list(router, a.files)
 
-    target = a.to.lower().lstrip(".")
+    target = clean_target(a.to)
+    if not target:
+        p.error("argument -t/--to: give a format, e.g. -t pdf")
+    a.files = unique(a.files)
     opts = Options(dpi=a.dpi, verbose=a.verbose, extra={"lang": a.lang})
 
     if a.dry_run:
@@ -163,37 +219,92 @@ def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
 
     total, failed, done = len(a.files), 0, 0
     width = len(str(total))
+    batch = Batch(a.files)
+
+    def tag() -> str:
+        return f"[{done:{width}d}/{total}] " if total > 1 else ""
+
+    def fail(f: Path, e: Exception) -> None:
+        nonlocal failed
+        failed += 1
+        text = str(e) if isinstance(e, ConversionError) else f"{type(e).__name__}: {e}"
+        print(f"{tag()}error: {f}: {text}", file=sys.stderr, flush=True)
 
     def job(f: Path):
         t0 = time.monotonic()
-        r = convert(router, f, target, a.outdir, a.overwrite, opts)
+        r = convert(router, f, target, a.outdir, a.overwrite, opts, batch)
         return r, time.monotonic() - t0
 
-    with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
-        futs = {ex.submit(job, f): f for f in a.files}
+    # Claim the output names in the order given, so which file wins a clash doesn't depend on timing.
+    ready = []
+    for f in a.files:
         try:
+            reserve(router, f, target, a.outdir, batch)
+            ready.append(f)
+        except (ConversionError, OSError) as e:
+            done += 1
+            fail(f, e)
+
+    with ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        futs = {}
+        try:
+            for f in ready:
+                futs[ex.submit(job, f)] = f
             for fut in as_completed(futs):
                 f = futs[fut]
                 done += 1
-                tag = f"[{done:{width}d}/{total}] " if total > 1 else ""
                 try:
                     r, secs = fut.result()
-                except ConversionError as e:
-                    failed += 1
-                    print(f"{tag}error: {f}: {e}", file=sys.stderr, flush=True)
+                except Exception as e:  # one bad file must not stop the others
+                    fail(f, e)
                     continue
                 outs = r.outputs
                 shown = str(outs[0]) if len(outs) == 1 else f"{outs[0]} ... ({len(outs)} files)"
                 via = "+".join(e.backend.name for e in r.route)
-                print(f"{tag}{f} -> {shown}  [{via}, {secs:.1f}s]", flush=True)
+                print(f"{tag()}{f} -> {shown}  [{via}, {secs:.1f}s]", flush=True)
         except KeyboardInterrupt:
-            for fu in futs:
-                fu.cancel()
-            print("\ninterrupted", file=sys.stderr)
+            interrupted(futs, batch)
             return 130
     if total > 1:
         print(f"{total - failed}/{total} converted" + (f", {failed} failed" if failed else ""))
     return 1 if failed else 0
+
+
+def children(pid: int) -> list[int]:
+    """Processes started by pid, and theirs (soffice is a wrapper). Empty where pgrep is missing (Windows)."""
+    try:
+        out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout
+    except OSError:
+        return []
+    kids = [int(x) for x in out.split()]
+    return kids + [g for k in kids for g in children(k)]
+
+
+def signal_children(sig: int) -> None:
+    for pid in children(os.getpid()):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass  # already gone
+
+
+def interrupted(futs, batch: Batch) -> None:
+    """Ctrl-C: publish nothing more, stop the running converters and quit without waiting for a long job."""
+    batch.stop.set()
+    print("\ninterrupted", file=sys.stderr, flush=True)
+    running = [fu for fu in futs if not fu.cancel()]
+    try:
+        signal_children(signal.SIGTERM)
+        busy = wait(running, timeout=GRACE).not_done
+        if busy:
+            signal_children(getattr(signal, "SIGKILL", signal.SIGTERM))
+            busy = wait(running, timeout=1).not_done
+    except KeyboardInterrupt:  # pressed again
+        signal_children(getattr(signal, "SIGKILL", signal.SIGTERM))
+        busy = running
+    if busy:  # in-process work (pdf2docx) can't be stopped, and a normal exit would wait for it
+        batch.abort()
+        os._exit(130)
 
 
 def pdf2doc_main(argv=None) -> int:
@@ -203,8 +314,8 @@ def pdf2doc_main(argv=None) -> int:
     p.add_argument("-f", "--format", choices=("docx", "odt"), default="docx")
     p.add_argument("-o", "--outdir")
     a = p.parse_args(argv)
-    args = [*a.files, "-t", a.format] + (["-o", a.outdir] if a.outdir else [])
-    return main(args)
+    args = ["-t", a.format] + ([f"--outdir={a.outdir}"] if a.outdir else [])
+    return main([*args, "--", *a.files])  # names may start with "-"
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ pkgs="$CORE"
 
 sudo apt update
 sudo apt install -y $pkgs
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "conv needs Python 3.11 or newer" >&2; exit 1; }
 python3 -m venv .venv
 .venv/bin/pip install -q -e '.[test]'
 
@@ -21,4 +22,8 @@ ln -sf "$PWD/.venv/bin/pdf2doc" "$HOME/.local/bin/pdf2doc"
 echo
 .venv/bin/conv --doctor
 echo
-echo "Done. Run: conv FILE -t EXT   (conv --help for more)"
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) echo "Note: $HOME/.local/bin is not on your PATH yet; log out and in, or open a new terminal." ;;
+esac
+echo "Done. Run: conv FILE -t EXT   (conv --help for more, conv --update to update)"

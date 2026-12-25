@@ -1,12 +1,23 @@
 """Markup and ebook tools: pandoc, calibre, tesseract OCR, python-markdown fallback."""
 from __future__ import annotations
 
+import base64
+import html
 import importlib.util
+import mimetypes
+import os
+import re
 import subprocess
+import sys
+import tempfile
+import zipfile
 from functools import lru_cache
+from pathlib import Path
+from urllib.parse import unquote
+from urllib.request import url2pathname
 
 from ..system import find
-from .base import Backend, Options, expect, run
+from .base import Backend, ConversionError, Options, expect, run
 
 # ext -> pandoc format name
 PANDOC_FMT = {
@@ -14,7 +25,80 @@ PANDOC_FMT = {
     "tex": "latex", "org": "org", "ipynb": "ipynb", "txt": "plain", "rtf": "rtf", "typ": "typst",
     "adoc": "asciidoc", "fb2": "fb2", "textile": "textile", "pptx": "pptx", "json": None,
 }
+# as people write it (GitHub style): lists and headings right after a line of text, bare web addresses
+PANDOC_MD_IN = ("markdown+lists_without_preceding_blankline+autolink_bare_uris"
+                "-blank_before_header-blank_before_blockquote")
+OFFICE = ("docx", "odt", "rtf")
+HOLDS_PICTURES = "docx odt epub fb2 ipynb rtf".split()
+LINKS_PICTURES = "md rst tex org adoc textile typ".split()
 PDF_ENGINES = ("typst", "weasyprint", "wkhtmltopdf", "pdflatex", "xelatex", "lualatex")
+
+# html written into a temp folder -> the folder its relative links and images are meant from
+ORIGIN: dict[Path, Path] = {}
+IMG_SRC = re.compile(r"""(<img\b[^>]*?\ssrc\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""", re.I)
+
+MAX_EMBED = 50 * 1024 * 1024  # bytes per picture
+FRONT_MATTER = re.compile(r"\A---[ \t]*\r?\n(?=[\w-]+[ \t]*:).*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.S)
+
+
+def read_text(path: Path) -> str:
+    """Text of a file in any common encoding: UTF-8, UTF-16 or, failing that, Windows-1252."""
+    data = path.read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def _folder(src: Path) -> Path:
+    """Where relative links in src start from (src may be a stand-in in a temp folder)."""
+    return ORIGIN.get(src) or src.resolve().parent
+
+
+def _warn(src: Path, msg: str) -> None:
+    print(f"warning: {src.name}: {msg}", file=sys.stderr, flush=True)
+
+
+def _picture_count(src: Path) -> int:
+    """Pictures stored inside a docx, odt or epub."""
+    if not zipfile.is_zipfile(src):
+        return 0
+    with zipfile.ZipFile(src) as z:
+        return sum((mimetypes.guess_type(n)[0] or "").startswith("image/") and "Thumbnails/" not in n
+                   for n in z.namelist())
+
+
+def embed_images(src: Path, dst: Path) -> None:
+    """Copy an html file with its local images stored inside it, so the result doesn't depend on its folder."""
+    base = _folder(src)
+    text = src.read_bytes().decode("latin-1")  # keeps every byte, whatever the encoding
+
+    def embed(m):
+        ref = unquote(html.unescape(m[2].strip("\"'").encode("latin-1").decode("utf-8", "replace")))
+        if ref.lower().startswith("file:"):
+            ref = url2pathname(ref[5:].removeprefix("//"))
+        kind = mimetypes.guess_type(ref)[0] or ""
+        if not kind.startswith("image/") or ref.startswith(("//", "\\\\")):  # "//host/a.png" is a web address
+            return m[0]
+        for folder in (base, src.parent):
+            try:
+                if (folder / ref).stat().st_size > MAX_EMBED:
+                    _warn(src, f"picture too big to store in the document, only linked: {ref}")
+                    return m[0]
+                data = base64.b64encode((folder / ref).read_bytes()).decode()
+                return f'{m[1]}"data:{kind};base64,{data}"'
+            except (OSError, ValueError):  # missing, or a web address
+                continue
+        return m[0]
+
+    text = IMG_SRC.sub(embed, text)
+    if not re.search(r"<base\s", text, re.I):  # other relative links (css) still start from the original folder
+        tag, n = f'<base href="{base.as_uri()}/">', 0
+        text, n = re.subn(r"<head(\s[^>]*)?>", lambda m: m[0] + tag, text, count=1, flags=re.I)
+        text = text if n else tag + text
+    dst.write_bytes(text.encode("latin-1"))
 
 
 @lru_cache(maxsize=None)
@@ -37,20 +121,44 @@ class Pandoc(Backend):
         ins, outs = _pandoc_list("input"), _pandoc_list("output")
         src = [e for e, f in PANDOC_FMT.items() if f and f in ins]
         dst = [e for e, f in PANDOC_FMT.items() if f and f in outs]
-        e = self._e(src, dst, 1)
         if any(find(x) for x in PDF_ENGINES):
-            e += self._e(src, ["pdf"], 1.5)
-        return e
+            dst.append("pdf")
+        return [x for s in src for d in dst for x in self._e([s], [d], self._cost(s, d))]
+
+    @staticmethod
+    def _cost(s: str, d: str) -> float:
+        # pandoc keeps the text but not the look: leave office -> office/pdf to LibreOffice when it's there
+        if s in OFFICE and d in (*OFFICE, "pdf"):
+            return 3
+        if s == "md" and d in ("odt", "rtf"):
+            return 2.1  # so that pdf -> odt goes through docx (keeps the layout), not through md
+        return 1.5 if d == "pdf" else 1
 
     def convert(self, src, dst, opts: Options):
         s, d = src.suffix[1:].lower(), dst.suffix[1:].lower()
-        cmd = [find("pandoc"), "-f", PANDOC_FMT[s], "-s", "--resource-path", str(src.parent), "-o", dst, src]
+        folder = _folder(src)
+        cmd = [find("pandoc"), "-f", PANDOC_MD_IN if s == "md" else PANDOC_FMT[s], "-s", "--resource-path", folder]
         if d == "pdf":
-            eng = next(x for x in PDF_ENGINES if find(x))
-            cmd[1:1] = [f"--pdf-engine={eng}"]
+            cmd.append(f"--pdf-engine={next(p for p in map(find, PDF_ENGINES) if p)}")
         else:
-            cmd[3:3] = ["-t", "gfm" if d == "md" else PANDOC_FMT[d]]
-        run(cmd, opts, cwd=str(src.parent))
+            cmd += ["-t", "gfm" if d == "md" else PANDOC_FMT[d]]
+        if d == "html" and s in HOLDS_PICTURES:
+            cmd.append("--embed-resources")  # the pictures would be lost: only the html file is kept
+        with tempfile.TemporaryDirectory(prefix="conv-pandoc-", ignore_cleanup_errors=True) as tmp:
+            source = src
+            with src.open("rb") as f:
+                utf16 = f.read(2) in (b"\xff\xfe", b"\xfe\xff")
+            if utf16:  # pandoc doesn't read it
+                source = Path(tmp) / src.name
+                source.write_text(read_text(src), encoding="utf-8", newline="")
+            r = run([*cmd, "-o", dst, source], opts, cwd=str(folder))
+        for line in r.stderr.splitlines():
+            if "Could not fetch resource" in line:
+                _warn(src, "picture left out: " + line.split("Could not fetch resource", 1)[1].strip())
+        if d in LINKS_PICTURES and (n := _picture_count(src)):
+            _warn(src, f"{n} picture(s) not saved, .{d} files hold text only (html keeps them)")
+        if d == "html":
+            ORIGIN[dst] = folder
         return expect(dst)
 
 
@@ -68,11 +176,27 @@ class MarkdownLib(Backend):
 
     def convert(self, src, dst, opts: Options):
         import markdown
-        body = markdown.markdown(src.read_text(encoding="utf-8", errors="replace"),
+        text = FRONT_MATTER.sub("", read_text(src), count=1)
+        body = markdown.markdown(self._separate_lists(text),
                                  extensions=["tables", "fenced_code", "toc", "sane_lists"])
-        dst.write_text(f'<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>{src.stem}</title>'
+        dst.write_text(f'<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>{html.escape(src.stem)}</title>'
                        f"</head><body>\n{body}\n</body></html>\n", encoding="utf-8")
+        ORIGIN[dst] = _folder(src)
         return expect(dst)
+
+    @staticmethod
+    def _separate_lists(text: str) -> str:
+        """Add the blank line python-markdown needs before a list that follows a line of text."""
+        out, fence, prev = [], False, ""
+        for line in text.splitlines():
+            if re.match(r"\s*(```|~~~)", line):
+                fence = not fence
+            elif (not fence and re.match(r"([-*+]|1\.)\s+\S", line)
+                  and prev.strip() and not re.match(r"\s|([-*+]|\d+\.)\s", prev)):
+                out.append("")
+            out.append(line)
+            prev = line
+        return "\n".join(out)
 
 
 EBOOK = "epub mobi azw3 fb2 pdb lit".split()
@@ -109,5 +233,9 @@ class Tesseract(Backend):
         return self._e("png jpg tiff bmp pnm gif webp".split(), ["txt"], 2)
 
     def convert(self, src, dst, opts: Options):
-        run([find("tesseract"), src, dst.with_suffix(""), "-l", opts.extra.get("lang", "eng")], opts)
+        # one thread per picture: about twice as fast, and -j already runs several at once
+        env = {"OMP_THREAD_LIMIT": "1", **os.environ}
+        run([find("tesseract"), src, dst.with_suffix(""), "-l", opts.extra.get("lang", "eng")], opts, env=env)
+        if dst.exists() and not dst.read_text("utf-8", "replace").strip():
+            raise ConversionError("no readable text found in this picture")
         return expect(dst)

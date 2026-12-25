@@ -14,8 +14,10 @@ TAG="v$VER"
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && { echo "$TAG already exists" >&2; exit 1; }
 
 PREV="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+trap 'git checkout -q -- src/conv/__init__.py' ERR   # failed tests must not leave the version bumped
 sed -i.bak -E "s/^__version__ = \".*\"/__version__ = \"$VER\"/" src/conv/__init__.py && rm -f src/conv/__init__.py.bak
 .venv/bin/python -m pytest -q
+trap - ERR
 
 if ! git diff --quiet src/conv/__init__.py; then
   git commit -qm "Release $TAG" src/conv/__init__.py

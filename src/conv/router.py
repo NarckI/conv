@@ -6,15 +6,21 @@ import itertools
 from collections import defaultdict
 
 from .backends import ALL, Backend, Edge
-from .formats import NO_INTERMEDIATE, family
+from .formats import NO_INTERMEDIATE, families
 
 HUBS = {"pdf"}  # may sit between any two families
 # multi-step routes between these families give junk (e.g. png -> pdf -> md is an empty file)
 DENY = {("image", "document"), ("image", "ebook"), ("image", "audio"), ("video", "document"),
-        ("video", "pdf"), ("audio", "video"), ("image", "video"), ("data", "document"), ("data", "image")}
+        ("video", "pdf"), ("audio", "video"), ("image", "video"), ("data", "document"), ("data", "image"),
+        ("comic", "document")}
 
 MAX_HOPS = 3
 HOP_PENALTY = 0.25  # prefer fewer steps when costs tie
+
+
+def denied(sf: frozenset[str], df: frozenset[str]) -> bool:
+    """True unless at least one family of the source may become every family of the target."""
+    return all(any((s, d) in DENY for d in df) for s in sf)
 
 
 class Router:
@@ -36,30 +42,28 @@ class Router:
         """Cheapest path src -> dst using at most MAX_HOPS steps."""
         if src == dst:
             return None
-        sf, df = family(src), family(dst)
-        deny = (sf, df) in DENY
+        sf, df = families(src), families(dst)
+        ok = sf | df
+        max_hops = 1 if denied(sf, df) else MAX_HOPS  # a direct edge is always fine
         tie = itertools.count()
         heap = [(0.0, next(tie), src, [])]
         seen: dict[tuple[str, int], float] = {}
         while heap:
             cost, _, node, path = heapq.heappop(heap)
             if node == dst:
-                if deny and len(path) > 1:
-                    continue
                 return path
-            if len(path) >= MAX_HOPS:
-                continue
+            if path and (node in NO_INTERMEDIATE or path[-1].multi):
+                continue  # can't continue from here
             key = (node, len(path))
             if seen.get(key, float("inf")) <= cost:
                 continue
             seen[key] = cost
-            if path and (node in NO_INTERMEDIATE or path[-1].multi):
-                continue  # can't continue from here
+            last = len(path) + 1 >= max_hops
             visited = {src} | {e.dst for e in path}
             for e in self.graph.get(node, []):
                 if e.dst in visited:
                     continue
-                if e.dst != dst and e.dst not in HUBS and family(e.dst) not in (sf, df):
+                if e.dst != dst and (last or (e.dst not in HUBS and not families(e.dst) & ok)):
                     continue
                 heapq.heappush(heap, (cost + e.cost + HOP_PENALTY, next(tie), e.dst, path + [e]))
         return None

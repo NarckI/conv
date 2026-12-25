@@ -9,6 +9,7 @@ Two kinds of install:
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -59,11 +60,11 @@ def fetch_latest(timeout: float = 5) -> str:
         if e.code == 404:
             raise UpdateError("no releases published on GitHub yet") from e
         raise UpdateError(f"GitHub answered HTTP {e.code}") from e
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         raise UpdateError(f"can't reach GitHub: {getattr(e, 'reason', e)}") from e
     tag = data.get("tag_name") if isinstance(data, dict) else None
-    if not tag:
-        raise UpdateError("couldn't read the latest release")
+    if not isinstance(tag, str) or not re.fullmatch(r"v?\d+(\.\d+)*", tag):
+        raise UpdateError("couldn't read the latest release")  # the tag ends up in git and pip commands
     return tag
 
 
@@ -81,9 +82,11 @@ def _state_path() -> Path:
 
 
 def load_state() -> dict:
+    """{"checked": float, "latest": str}; a damaged file counts as never checked."""
     try:
-        return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        d = json.loads(_state_path().read_text(encoding="utf-8"))
+        return {"checked": float(d["checked"]), "latest": str(d["latest"])}
+    except (OSError, ValueError, TypeError, KeyError):
         return {}
 
 
@@ -203,7 +206,12 @@ def _update_git(root: Path, out) -> int:
     after_head = _git(root, "rev-parse", "--short", "HEAD")
     if _hash(root / "pyproject.toml") != before:
         out("Dependencies or commands changed: reinstalling ...")
-        _pip("-e", str(root))
+        try:
+            _pip("-e", str(root))
+        except UpdateError as e:
+            # go back, or the next `conv --update` would say "up to date" with packages missing
+            _git(root, "reset", "--quiet", "--keep", before_head)
+            raise UpdateError(f"{e}; went back to conv {__version__}, try again later") from e
     new = _read_local_version(root)
     out(f"Updated conv {__version__} -> {new} ({before_head}..{after_head}).")
     return 0
@@ -239,7 +247,7 @@ class Notice:
         if not self.enabled:
             return
         cleanup_old_launchers()
-        if time.time() - load_state().get("checked", 0) > CHECK_EVERY:
+        if abs(time.time() - load_state().get("checked", 0)) > CHECK_EVERY:  # abs: clock was set back
             self.thread = threading.Thread(target=self._refresh, daemon=True)
             self.thread.start()
 

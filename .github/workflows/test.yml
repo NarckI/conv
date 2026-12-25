@@ -1,0 +1,39 @@
+# Runs the tests on every push, on all three systems conv supports.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # Tests that need other converters (LibreOffice, ...) skip themselves when they are missing.
+      - name: Install converters (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg imagemagick 7zip pandoc tesseract-ocr
+
+      - name: Install conv
+        run: pip install -e ".[test]"
+
+      - name: Run tests
+        run: python -m pytest -q -rs
+
+      - name: Doctor
+        run: conv --doctor

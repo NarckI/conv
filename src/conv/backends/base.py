@@ -1,6 +1,8 @@
 """Backend interface shared by every converter."""
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -62,21 +64,67 @@ class Backend:
         return out
 
 
-def run(cmd: list, opts: Options, timeout: int = 3600, cwd=None, env=None) -> subprocess.CompletedProcess:
-    if opts.verbose:
-        print("  $ " + " ".join(str(c) for c in cmd), flush=True)
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill proc and everything it started: wrappers like soffice leave the real program running otherwise.
+
+    Children stay in our process group (no new session), so Ctrl-C in the terminal still reaches them all.
+    """
     try:
-        r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise ConversionError(f"{Path(str(cmd[0])).name} timed out after {timeout}s")
-    if r.returncode != 0:
-        msg = (r.stderr.strip() or r.stdout.strip()).splitlines()[-5:]
-        raise ConversionError(f"{Path(str(cmd[0])).name} failed: " + " | ".join(msg))
-    return r
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10)
+        else:
+            out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+            kids: dict[int, list[int]] = {}
+            for pid, ppid in (map(int, ln.split()) for ln in out.splitlines()):
+                kids.setdefault(ppid, []).append(pid)
+            todo = list(kids.get(proc.pid, []))
+            while todo:
+                pid = todo.pop()
+                todo += kids.get(pid, [])
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # no ps/taskkill: the direct child is still killed below
+    proc.kill()
 
 
-def expect(path: Path) -> list[Path]:
-    if not path.exists() or path.stat().st_size == 0:
+def run(cmd: list, opts: Options, timeout: int = 3600, cwd=None, env=None) -> subprocess.CompletedProcess:
+    """Run a tool quietly. Raises ConversionError (with .returncode when the tool ran and failed)."""
+    if not cmd[0]:
+        raise ConversionError("a needed tool is not installed (see `conv --doctor`)")
+    cmd = [str(c) for c in cmd]
+    name = Path(cmd[0]).name
+    if opts.verbose:
+        print("  $ " + " ".join(cmd), flush=True)
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env)
+    except OSError as e:
+        raise ConversionError(f"could not run {name}: {e.strerror or e}") from e
+    with proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            raise ConversionError(f"{name} timed out after {timeout}s")
+        except BaseException:
+            _kill_tree(proc)
+            raise
+    if proc.returncode != 0:
+        lines = [ln.strip() for ln in (err.strip() or out.strip()).splitlines() if ln.strip()]
+        if len(lines) > 5:  # the cause is usually first (ffmpeg) or last (most others)
+            lines = [*lines[:2], "...", *lines[-3:]]
+        code = proc.returncode
+        failure = ConversionError(f"{name} failed: " + (" | ".join(lines) or (
+            f"killed by signal {-code}" if code < 0 else f"exit code {code}, no message")))
+        failure.returncode = code
+        raise failure
+    return subprocess.CompletedProcess(cmd, 0, out, err)
+
+
+def expect(path: Path, allow_empty: bool = False) -> list[Path]:
+    if not path.exists() or (path.stat().st_size == 0 and not allow_empty):
         raise ConversionError(f"no output produced ({path.name})")
     return [path]

@@ -9,7 +9,7 @@ description = "Convert (almost) any file to any other format on Linux, macOS and
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["pdf2docx>=0.5.8", "pymupdf", "pymupdf4llm", "PyYAML", "markdown"]
+dependencies = ["pdf2docx>=0.5.8", "pymupdf", "pymupdf4llm>=2.2", "PyYAML", "markdown"]
 
 [project.optional-dependencies]
 test = ["pytest"]

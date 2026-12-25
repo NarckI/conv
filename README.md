@@ -57,6 +57,15 @@ version is out. Turn that off with `CONV_NO_UPDATE_CHECK=1`.
     conv --doctor                        # installed / missing converters
 
 Existing outputs are never overwritten unless you pass `-y`.
+Two inputs that would become the same file (`a.png a.bmp -t jpg`) are reported, never silently mixed up.
+
+Good to know:
+
+- Video and audio that already fit the target are copied, not re-encoded (e.g. H.264 MKV -> MP4): fast, no quality loss.
+- Workbooks become one CSV per sheet, multi-page TIFFs and PDFs one image per page (`name-1.png`, `name-2.png`, ...).
+- Scanned PDFs are read with OCR when Tesseract is installed (`--lang` picks the language).
+- On Linux, conv works in `/var/tmp` (disk), not `/tmp` (often RAM). Set `TMPDIR` to use another folder.
+
 `pdf2doc FILE.pdf [-f docx|odt]` still works (old command, now an alias).
 
 ## License
