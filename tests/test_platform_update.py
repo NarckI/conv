@@ -132,18 +132,18 @@ def test_git_update(monkeypatch, tmp_path):
 
     assert updater.update(out.append) == 0 and "already up to date" in out[-1]
 
-    release("v0.4.0")
+    release("v99.4.0")
     (dev / "later.txt").write_text("unreleased")      # commit after the release: must not be pulled
     g("add", ".", cwd=dev); g("commit", "-qm", "wip", cwd=dev); g("push", "-q", cwd=dev)
     assert updater.update(out.append) == 0
-    assert "-> 0.4.0" in out[-1] and not pips          # pyproject unchanged: no reinstall
-    assert "0.4.0" in (user / "src/conv/__init__.py").read_text()
+    assert "-> 99.4.0" in out[-1] and not pips          # pyproject unchanged: no reinstall
+    assert "99.4.0" in (user / "src/conv/__init__.py").read_text()
     assert not (user / "later.txt").exists()
 
-    release("v0.5.0", "pyproject.toml", "b\n")
+    release("v99.5.0", "pyproject.toml", "b\n")
     assert updater.update(out.append) == 0 and pips == [("-e", str(user))]
     assert (user / "later.txt").exists()
 
-    latest[0] = "v0.6.0"
+    latest[0] = "v99.6.0"
     (user / "pyproject.toml").write_text("local edit\n")
     assert updater.update(out.append) == 1 and "uncommitted" in out[-1]
