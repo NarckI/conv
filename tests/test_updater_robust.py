@@ -28,7 +28,9 @@ def test_damaged_state_file_never_crashes(notice_env, body):
 
 def test_clock_set_back_still_checks(notice_env):
     notice_env.write_text(json.dumps({"checked": time.time() + 9e8, "latest": "v0.0.1"}))
-    assert updater.Notice().thread is not None
+    first = updater.Notice()
+    assert first.thread is not None
+    first.thread.join()     # it writes the same file
     notice_env.write_text(json.dumps({"checked": time.time(), "latest": "v0.0.1"}))
     assert updater.Notice().thread is None
 
