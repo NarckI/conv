@@ -446,14 +446,30 @@ def test_links_never_pull_in_outside_files(tmp_path):
     d = _tree(tmp_path)
     (tmp_path / "secret").write_text("top secret")
     (d / "abs").symlink_to(tmp_path / "secret")
-    (d / "broken").symlink_to("nowhere")
     subprocess.run([_seven(), "a", "-snl", tmp_path / "d.7z", "d"], cwd=tmp_path, check=True, capture_output=True)
-    z, = step(AR, tmp_path / "d.7z", "d.zip", tmp_path)
+    try:
+        z, = step(AR, tmp_path / "d.7z", "d.zip", tmp_path)
+    except ConversionError as e:    # older 7-Zip (Ubuntu 24.04) refuses such archives: just as safe
+        assert "Dangerous link" in str(e)
+        return
     assert zipfile.ZipFile(z).read("d/abs").decode() == str(tmp_path / "secret")    # still a link, same target
     t, = step(AR, tmp_path / "d.7z", "d.tar", tmp_path)
     assert tarfile.open(t).getmember("d/abs").linkname == str(tmp_path / "secret")
-    s, = step(AR, z, "d.7z", tmp_path)      # a broken link used to make this fail
+    s, = step(AR, z, "d.7z", tmp_path)
     assert b"top secret" not in subprocess.run([_seven(), "x", "-so", s], capture_output=True).stdout
+
+
+@seven
+@posix
+def test_broken_links_survive_7z(tmp_path):
+    d = _tree(tmp_path)
+    (d / "broken").symlink_to("nowhere")
+    subprocess.run([_seven(), "a", "-snl", tmp_path / "d.7z", "d"], cwd=tmp_path, check=True, capture_output=True)
+    z, = step(AR, tmp_path / "d.7z", "d.zip", tmp_path)
+    assert zipfile.ZipFile(z).read("d/broken") == b"nowhere"
+    s, = step(AR, z, "d.7z", tmp_path)      # a broken link used to make this fail
+    t, = step(AR, s, "d.tar", tmp_path)
+    assert tarfile.open(t).getmember("d/broken").linkname == "nowhere"
 
 
 def test_zip_link_is_not_written_through(tmp_path):

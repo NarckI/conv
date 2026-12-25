@@ -57,7 +57,8 @@ def candidates(name: str) -> list[str]:
     if WINDOWS:
         for d in _program_dirs():
             for rel in WIN_PLACES.get(name, []):
-                out += sorted(glob.glob(os.path.join(d, rel)), reverse=True)  # newest version first
+                hits = glob.glob(os.path.normpath(os.path.join(d, rel)))
+                out += sorted(hits, reverse=True)  # newest version first
         local = os.environ.get("LOCALAPPDATA")
         if local:  # winget puts command-line tools here
             out.append(os.path.join(local, "Microsoft", "WinGet", "Links", name + ".exe"))

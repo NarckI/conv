@@ -276,15 +276,17 @@ class Data(Backend):
             class Dumper(yaml.SafeDumper):
                 pass
             Dumper.add_representer(datetime.time, lambda y, v: y.represent_str(str(v)))
-            dst.write_text(yaml.dump(data, Dumper=Dumper, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            dst.write_text(yaml.dump(data, Dumper=Dumper, allow_unicode=True, sort_keys=False), encoding="utf-8",
+                           newline="\n")
             return expect(dst)
         data = _plain(data)
         if d == "json":
-            dst.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            dst.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             return expect(dst)
         rows = self._rows(data)
         if d == "jsonl":
-            dst.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+            dst.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8",
+                           newline="\n")
         else:
             keys = list(dict.fromkeys(k for r in rows for k in r))
             with dst.open("w", newline="", encoding="utf-8") as f:
