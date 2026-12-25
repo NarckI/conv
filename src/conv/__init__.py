@@ -1,2 +1,2 @@
 """conv: convert (almost) any file to any other format by routing through local tools."""
-__version__ = "0.3.1"
+__version__ = "0.4.0"
