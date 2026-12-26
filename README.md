@@ -51,6 +51,7 @@ version is out. Turn that off with `CONV_NO_UPDATE_CHECK=1`.
     conv report.pdf -t png --dpi 200     # one PNG per page
     conv *.jpg -t jpg --resize 1600 --quality 80 -o small/   # smaller copies of pictures
     conv video.mov -t mp4 --resize x720 --crf 28             # smaller video
+    conv scan.pdf -t pdf --ocr -o out/   # make a scanned PDF searchable
     conv notes.md -t pdf
     conv data.json -t xlsx
     conv photo.png                       # list what it can become
@@ -69,6 +70,7 @@ Good to know:
 - Video and audio that already fit the target are copied, not re-encoded (e.g. H.264 MKV -> MP4): fast, no quality loss.
 - Workbooks become one CSV per sheet, multi-page TIFFs and PDFs one image per page (`name-1.png`, `name-2.png`, ...).
 - Scanned PDFs are read with OCR when Tesseract is installed (`--lang` picks the language).
+- `--ocr` (with `-t pdf`) adds a text layer to scanned pages, so you can search and copy the text. It needs ocrmypdf; pages that already have text stay as they are. It works on photos too: `conv page.jpg -t pdf --ocr`.
 - On Linux, conv works in `/var/tmp` (disk), not `/tmp` (often RAM). Set `TMPDIR` to use another folder.
 
 `pdf2doc FILE.pdf [-f docx|odt]` still works (old command, now an alias).

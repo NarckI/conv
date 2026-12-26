@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from urllib.request import url2pathname
 
 from ..system import find
-from .base import Backend, ConversionError, Options, expect, run
+from .base import Backend, ConversionError, Edge, Options, expect, run
 
 # ext -> pandoc format name
 PANDOC_FMT = {
@@ -226,6 +226,39 @@ class Calibre(Backend):
 
     def convert(self, src, dst, opts: Options):
         run([find("ebook-convert"), src, dst], opts)
+        return expect(dst)
+
+
+class OcrMyPdf(Backend):
+    """Not a route of its own: the engine adds it as the last step for --ocr."""
+    name = "ocrmypdf"
+    needs = ("ocrmypdf", "tesseract")
+    apt = "(pip) ocrmypdf"
+    about = "OCR: scanned PDF -> searchable PDF (--ocr)"
+
+    def edges(self):
+        return []
+
+    def possible(self):
+        return [Edge("pdf", "pdf", 1, self)]
+
+    def accepts(self, src, dst, option):
+        return option == "ocr" and src == dst == "pdf"
+
+    def convert(self, src, dst, opts: Options):
+        lang = opts.extra.get("lang", "eng")
+        # it looks for tesseract on PATH only
+        env = {**os.environ, "PATH": os.pathsep.join([os.path.dirname(find("tesseract")), os.environ.get("PATH", "")])}
+        try:
+            # --skip-text leaves pages that already have text alone; "pdf" keeps the file as it is instead of making a PDF/A
+            run([find("ocrmypdf"), "--quiet", "--skip-text", "--output-type", "pdf", "-l", lang,
+                 "--jobs", opts.extra.get("threads", 1), src, dst], opts, env=env)
+        except ConversionError as e:
+            if getattr(e, "returncode", None) == 8:
+                raise ConversionError("the file is password-protected; save a copy without the password first") from e
+            if "language data" in str(e):
+                raise ConversionError(f"Tesseract has no language data for --lang {lang}") from e
+            raise
         return expect(dst)
 
 

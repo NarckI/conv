@@ -97,6 +97,7 @@ PACKAGES = {
     "pandoc": ("pandoc", "pandoc", "JohnMacFarlane.Pandoc"),
     "calibre": ("calibre", "--cask calibre", "calibre.calibre"),
     "tesseract": ("tesseract-ocr", "tesseract", "UB-Mannheim.TesseractOCR"),
+    "ocrmypdf": ("ocrmypdf", "ocrmypdf", None),  # Windows: pip only
     "archive": ("7zip", "sevenzip", "7zip.7zip"),
 }
 

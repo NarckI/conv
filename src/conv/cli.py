@@ -28,6 +28,8 @@ EPILOG = """examples:
   conv notes.md -t docx             markup via pandoc
   conv *.jpg -t jpg --resize 1600 --quality 80 -o small/
                                     smaller copies of pictures
+  conv scan.pdf -t pdf --ocr -o out/
+                                    make a scanned PDF searchable
   conv photo.png                    list what a file can become
   conv report.pdf -t odt -n         show the route without converting
   conv --formats                    every format and its targets
@@ -145,7 +147,9 @@ def main(argv=None) -> int:
                    help="jpg, webp, avif, heic pictures: lower is smaller (jpg default: 92)")
     p.add_argument("--crf", type=int_between(0, 63), metavar="N",
                    help="video quality: lower is better and bigger (default: 20, webm 32)")
-    p.add_argument("--lang", default="eng", help="OCR language for tesseract (default: eng)")
+    p.add_argument("--ocr", action="store_true",
+                   help="with -t pdf: make scanned pages searchable (needs ocrmypdf); pages with text stay as they are")
+    p.add_argument("--lang", default="eng", help="OCR language for tesseract, e.g. eng, fil or eng+fil (default: eng)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the commands being run")
     p.add_argument("--formats", action="store_true", help="list every supported conversion")
     p.add_argument("--doctor", action="store_true", help="show installed and missing converters")
@@ -227,8 +231,8 @@ def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     if not target:
         p.error("argument -t/--to: give a format, e.g. -t pdf")
     a.files = unique(a.files)
-    opts = Options(dpi=a.dpi, verbose=a.verbose, quality=a.quality, crf=a.crf, resize=a.resize,
-                   extra={"lang": a.lang})
+    opts = Options(dpi=a.dpi, verbose=a.verbose, quality=a.quality, crf=a.crf, resize=a.resize, ocr=a.ocr,
+                   extra={"lang": a.lang, "threads": max(1, (os.cpu_count() or 1) // min(a.jobs, len(a.files)))})
 
     if a.dry_run:
         bad = 0

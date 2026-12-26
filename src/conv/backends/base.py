@@ -26,6 +26,7 @@ class Options:
     quality: int | None = None      # 1-100, pictures
     crf: int | None = None          # video: lower is better and bigger
     resize: tuple | None = None     # ("%", 50) or (width, height); 0 = no limit on that side
+    ocr: bool = False               # add a text layer to scanned pages (target pdf)
     extra: dict = field(default_factory=dict)
 
 

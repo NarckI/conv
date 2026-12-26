@@ -15,7 +15,7 @@ from pathlib import Path
 from .backends import ConversionError, Edge, Options
 from .formats import canon, families, split_name
 from .router import Router
-from .system import MACOS, WINDOWS, install_all_hint, os_name
+from .system import MACOS, WINDOWS, install_all_hint, install_hint, os_name
 
 # text formats that point at other files (images, stylesheets) by relative path
 MARKUP = {"html", "md", "rst", "tex", "org", "adoc", "textile", "typ", "ipynb"}
@@ -153,9 +153,19 @@ def _check_options(route: list[Edge], opts: Options) -> None:
 
 
 def plan(router: Router, src: Path, target: str, opts: Options | None = None) -> list[Edge]:
-    route = _plan(router, src, target, opts or Options())
-    _check_options(route, opts or Options())
+    opts = opts or Options()
+    route = _plan(router, src, target, opts)
+    if opts.ocr:
+        route = [*route, _ocr_step(router)]
+    _check_options(route, opts)
     return route
+
+
+def _ocr_step(router: Router) -> Edge:
+    for b in router.backends:
+        if b.accepts("pdf", "pdf", "ocr"):
+            return Edge("pdf", "pdf", 1, b)
+    raise ConversionError(f"--ocr needs ocrmypdf and Tesseract; install them with: {install_hint('ocrmypdf') or 'pip install ocrmypdf'}")
 
 
 def _plan(router: Router, src: Path, target: str, opts: Options) -> list[Edge]:
@@ -173,7 +183,11 @@ def _plan(router: Router, src: Path, target: str, opts: Options) -> list[Edge]:
     s, d = canon(ext), canon(target)
     if not ext:
         raise ConversionError("file has no extension; can't tell its format")
+    if opts.ocr and d != "pdf":
+        raise ConversionError("--ocr makes searchable PDFs, so it needs -t pdf (txt and md read scanned pages without it)")
     if s == d:
+        if opts.ocr:
+            return []  # the OCR step is the whole route
         for name in ("resize", "quality", "crf"):
             if getattr(opts, name) is not None:
                 same = router.same(s, name)
