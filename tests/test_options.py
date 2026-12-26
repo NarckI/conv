@@ -95,6 +95,20 @@ def test_an_option_that_does_nothing_is_refused(tmp_path):
         engine.plan(r, f, "webp", Options(quality=30))
 
 
+def test_resize_gets_its_own_step_when_the_last_tool_cannot(tmp_path):
+    draw, magick_ = Tool("draw", [("svg", "png", 1), ("png", "pdf", 1)]), Tool("im", [("png", "webp", 1), ("webp", "png", 1)], takes=("resize",))
+    r = Router([draw, magick_])
+    f = tmp_path / "a.svg"
+    f.write_text("x")
+    engine.convert(r, f, "png", opts=Options(resize=("%", 50)))
+    assert draw.got == [(".png", None, None)] and magick_.got == [(".png", ("%", 50), None)]
+    assert len(engine.plan(r, f, "png")) == 1       # no extra step without the option
+    with pytest.raises(ConversionError, match="--resize does nothing for .svg -> .pdf"):
+        engine.plan(r, f, "pdf", Options(resize=("%", 50)))
+    with pytest.raises(ConversionError, match="--quality does nothing"):
+        engine.plan(r, f, "png", Options(resize=("%", 50), quality=30))
+
+
 def test_same_format_needs_another_folder(tmp_path):
     r = Router([Tool("t", [("png", "webp", 1), ("webp", "png", 1)], takes=("resize",))])
     f = tmp_path / "a.png"

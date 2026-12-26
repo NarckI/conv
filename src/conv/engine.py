@@ -157,6 +157,10 @@ def plan(router: Router, src: Path, target: str, opts: Options | None = None) ->
     route = _plan(router, src, target, opts)
     if opts.ocr:
         route = [*route, _ocr_step(router)]
+    last = route[-1]
+    if opts.resize and not last.multi and not last.backend.accepts(last.src, last.dst, "resize"):
+        scale = router.same(last.dst, "resize")     # svg -> png is drawn by LibreOffice, which can't scale
+        route = [*route, scale] if scale else route
     _check_options(route, opts)
     return route
 
