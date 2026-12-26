@@ -65,12 +65,36 @@ def _plain(src: Path, link: Path) -> Path:
     return link
 
 
-def _frames(path: Path, opts: Options) -> list[tuple[int, int, str]]:
+def _frames(path: Path, opts: Options, size="%w %h") -> list[tuple[int, int, str]]:
     """(width, height, tiff subfile type) of every frame, read from the headers only."""
-    out = run([_bin(), "-ping", path, "-format", "%w %h %[tiff:subfiletype]\n", "info:"], opts,
+    out = run([_bin(), "-ping", path, "-format", f"{size} %[tiff:subfiletype]\n", "info:"], opts,
               timeout=600).stdout
     rows = [(ln + " ").split(" ") for ln in out.splitlines() if ln.strip()]
     return [(int(r[0]), int(r[1]), r[2]) for r in rows]
+
+
+def _shrink(inp: Path, pick: str, args: list[str], percent: float, opts: Options) -> list[str] | None:
+    """Input arguments that scale to a percentage but keep at least 1 pixel per side, or None when nothing gets
+    that small. ImageMagick clamps sizes given in pixels itself, but fails on a percentage below 1 pixel."""
+    if percent >= 100:
+        return None
+    whole = "-coalesce" in args or "-layers" in args    # every frame becomes as large as the canvas
+    frames = _frames(inp, opts, "%W %H" if whole else "%w %h")
+    if whole:
+        frames = frames[:1]
+    elif pick:
+        frames = [frames[int(i)] for i in pick[1:-1].split(",")]
+    if all(min(w, h) * percent >= 100 for w, h, _ in frames):
+        return None
+    side = lambda n: max(1, int(n * percent / 100 + 0.5))
+    exact = [f"{side(w)}x{side(h)}!" for w, h, _ in frames]
+    at = args.index("-auto-orient")                     # sizes are from before turning
+    steps = lambda size: [*args[:at], "-resize", size, *args[at:]]
+    if len(set(exact)) == 1:
+        return [f"{inp}{pick}", *steps(exact[0])]
+    # pages of different sizes: each gets its own
+    nums = pick[1:-1].split(",") if pick else range(len(frames))
+    return [a for i, size in zip(nums, exact) for a in ("(", f"{inp}[{i}]", *steps(size), ")")]
 
 
 class ImageMagick(Backend):
@@ -116,12 +140,16 @@ class ImageMagick(Backend):
             elif s == "tiff" and d != "ico":        # every page (but not embedded thumbnails) becomes a file
                 pages = [str(i) for i, f in enumerate(frames) if f[2] != "REDUCEDIMAGE"]
                 pick = f"[{','.join(pages or ['0'])}]"
+            start = None
             if opts.resize:
                 if not pick and "-coalesce" not in args and s in ("gif", "webp"):
                     args = ["-coalesce", *args]     # frames that only hold what changed can't be scaled one by one
                 a, b = opts.resize
+                if a == "%":
+                    start = _shrink(inp, pick, args, b, opts)
                 # ">" = only ever make it smaller
                 args += ["-resize", f"{b}%" if a == "%" else f"{a or ''}x{b or ''}>"]
+            args = start or [f"{inp}{pick}", *args]
             if d in NO_ALPHA:
                 args += ["-background", "white", "-alpha", "remove", "-alpha", "off"]
             if d == "ico":
@@ -132,7 +160,7 @@ class ImageMagick(Backend):
                 out = ["+adjoin", f"out-%05d.{d}"]
             else:
                 out = [f"out.{d}"]
-            run([_bin(), f"{inp}{pick}", *args, *out], opts, timeout=600, cwd=work)
+            run([_bin(), *args, *out], opts, timeout=600, cwd=work)
             made = sorted(work.glob(f"out*.{d}"))
             if not made:
                 raise ConversionError(f"no output produced ({dst.name})")

@@ -64,7 +64,7 @@ Two inputs that would become the same file (`a.png a.bmp -t jpg`) are reported, 
 
 Good to know:
 
-- `--resize` takes `50%`, `1600` (width), `x1080` (height) or `1600x1200` (fit inside). It keeps the shape, and only a percentage can enlarge.
+- `--resize` takes `50%`, `1600` (width), `x1080` (height) or `1600x1200` (fit inside). It keeps the shape, never goes below 1 pixel per side, and only a percentage can enlarge.
 - `--quality 1-100` is for jpg, webp, avif and heic; `--crf` is for video (lower is better and bigger). An option that would do nothing is refused.
 - If a conversion needs a tool you don't have, the error says which one and how to install it.
 - Video and audio that already fit the target are copied, not re-encoded (e.g. H.264 MKV -> MP4): fast, no quality loss.

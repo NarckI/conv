@@ -166,3 +166,63 @@ def test_quality_of_pdf_pages(tmp_path):
         got.append((tmp_path / "d.jpg").stat().st_size)
     assert got[1] < got[0]
     assert main([str(tmp_path / "d.pdf"), "-t", "jpg", "--resize", "50%", "-y"]) == 1
+
+
+# -- shrinking below one pixel -------------------------------------------------
+THIN = [(ext, to) for ext in ("png", "jpg", "webp", "gif", "tiff", "bmp") for to in ("png", "jpg", "webp", "gif", "tiff")]
+
+
+def resized(src, to, arg, out):
+    assert main([str(src), "-t", to, "--resize", arg, "-o", str(out), "-y"]) == 0
+    return [s for f in sorted(out.iterdir()) for s in sizes(f)]
+
+
+@magick
+@pytest.mark.parametrize("ext,to", THIN)
+def test_a_thin_picture_keeps_at_least_one_pixel(tmp_path, ext, to):
+    p = tmp_path / f"p.{ext}"
+    subprocess.run([*IM, "-size", "300x2", "xc:red", p], check=True)
+    assert [s.split()[0] for s in resized(p, to, "10%", tmp_path / "o")] == ["30x1"]
+
+
+@magick
+@pytest.mark.parametrize("arg,want", [("1%", "30x1"), ("0.001%", "1x1"), ("24.9%", "747x1"), ("40%", "1200x1"),
+                                      ("50%", "1500x1"), ("100%", "3000x2"), ("10", "10x1"), ("x1", "1500x1"),
+                                      ("1x1", "1x1")])
+def test_every_way_to_give_a_tiny_size(tmp_path, arg, want):
+    p, tall = tmp_path / "p.png", tmp_path / "tall.png"
+    subprocess.run([*IM, "-size", "3000x2", "xc:red", p], check=True)
+    subprocess.run([*IM, "-size", "2x3000", "xc:red", tall], check=True)
+    assert resized(p, "png", arg, tmp_path / "o")[0].split()[0] == want
+    if arg.endswith("%"):
+        assert resized(tall, "png", arg, tmp_path / "t")[0].split()[0] == "x".join(want.split("x")[::-1])
+
+
+@magick
+def test_tiny_animations_and_pages(tmp_path):
+    g = tmp_path / "g.gif"      # the second frame holds only the part that changed
+    subprocess.run([*IM, "-delay", "7", "-size", "200x3", "xc:red", "(", "-size", "20x1", "xc:blue", "-repage", "200x3+50+1", ")",
+                    "-loop", "0", g], check=True)
+    assert resized(g, "gif", "10%", tmp_path / "g") == ["20x1 7"] * 2
+    t = tmp_path / "t.tiff"     # pages of different sizes each keep their own shape
+    subprocess.run([*IM, "-size", "300x2", "xc:red", "-size", "100x50", "xc:blue", t], check=True)
+    for to in ("png", "tiff"):
+        assert [s.split()[0] for s in resized(t, to, "10%", tmp_path / to)] == ["30x1", "10x5"]
+
+
+@magick
+def test_tiny_photo_is_still_turned_upright(tmp_path):
+    p = tmp_path / "p.tiff"
+    subprocess.run([*IM, "-size", "300x2", "xc:red", "-orient", "RightTop", p], check=True)
+    assert resized(p, "png", "10%", tmp_path / "o")[0].split()[0] == "1x30"
+
+
+@need("ffmpeg")
+def test_tiny_video_keeps_the_smallest_size_codecs_take(tmp_path):
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=2000x4:d=0.2", "-pix_fmt", "yuv420p", v], check=True)
+    for to in ("mkv", "png", "gif"):
+        for arg, want in (("1%", "20x2"), ("0.001%", "2x2"), ("1x1", "2x2")):
+            assert main([str(v), "-t", to, "--resize", arg, "-o", str(tmp_path / "o"), "-y"]) == 0
+            out = subprocess.run(["ffmpeg", "-hide_banner", "-i", tmp_path / "o" / f"v.{to}"], capture_output=True, text=True).stderr
+            assert f" {want}" in out, (to, arg)
