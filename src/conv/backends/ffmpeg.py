@@ -63,6 +63,26 @@ STILL = {"jpg": ["-q:v", "2"], "png": [], "bmp": []}         # first frame of a 
 GIF_SCALE = "fps=12,scale='min(640,iw)':-1:flags=lanczos"
 
 
+def _scale(resize: tuple) -> str:
+    """Scale filter for --resize: keeps the shape, rounds to even sizes (most codecs need that)."""
+    a, b = resize
+    if a == "%":
+        by = f"{b / 100:g}"
+    else:       # never bigger than it was
+        by = "min(1,min({},{}))".format(f"{a}/iw" if a else "1", f"{b}/ih" if b else "1")
+    return f"scale='max(2,trunc(iw*{by}/2)*2)':'max(2,trunc(ih*{by}/2)*2)':flags=lanczos"
+
+
+def _tuned(vargs: list[str], opts: Options) -> list[str]:
+    """Video encoder settings with --crf and --resize put in."""
+    pairs = dict(zip(vargs[::2], vargs[1::2]))
+    if opts.crf is not None and "-crf" in pairs:
+        pairs["-crf"] = str(opts.crf)
+    if opts.resize:
+        pairs["-vf"] = _scale(opts.resize)
+    return [x for kv in pairs.items() for x in kv]
+
+
 @lru_cache(maxsize=1)
 def _encoders() -> set[str]:
     try:
@@ -139,8 +159,16 @@ class FFmpeg(Backend):
         # multi: last step only. As a stepping stone it would turn mp4 -> webp/tiff/avif (animated) into a still
         return e + self._e(VIDEO, STILL, 2, multi=True)
 
+    def accepts(self, src, dst, option):
+        if option == "crf":
+            return dst in VIDEO and "-crf" in VIDEO_ARGS[dst][0]
+        # gif -> gif is ImageMagick's: here it would become 12 frames a second
+        return option == "resize" and dst not in AUDIO and not src == dst == "gif"
+
     def convert(self, src, dst, opts: Options):
         d = dst.suffix[1:].lower()
+        if opts.crf is not None and opts.crf > 51 and d != "webm":
+            raise ConversionError(f"--crf goes up to 51 for .{d}")
         streams = _probe(src, opts)
         if d == "gif" or d in STILL:
             video = _main_video(streams)
@@ -171,7 +199,7 @@ class FFmpeg(Backend):
         s = src.suffix[1:].lower()
         mux = FASTSTART if d in MOV else []
         vargs, aargs = ([], AUDIO_ARGS[d]) if d in AUDIO else VIDEO_ARGS[d]
-        vargs, aargs = _drop_missing(vargs), _drop_missing(aargs)
+        vargs, aargs = _drop_missing(_tuned(vargs, opts) if vargs else []), _drop_missing(aargs)
         plain = (["-vn"] if d in AUDIO else vargs) + aargs + mux
         if streams is None:
             return [plain]
@@ -203,7 +231,7 @@ class FFmpeg(Backend):
         out = [[*base, *extra, *(vargs if videos else []), *(aargs if audios else []), *mux]]
         if extra:
             out.append([*base, *(vargs if videos else []), *(aargs if audios else []), *mux])
-        copy_v = bool(videos) and videos[0]["codec_name"] in COPY_VIDEO.get(d, ()) and (
+        copy_v = bool(videos) and not opts.resize and opts.crf is None and videos[0]["codec_name"] in COPY_VIDEO.get(d, ()) and (
             d == "mkv" or videos[0].get("pix_fmt") in ("yuv420p", "yuvj420p")) and (
             d in MOV or not _rotated(videos[0]))
         copy_a = bool(audios) and all(a["codec_name"] in COPY_AUDIO.get(d, ()) for a in audios)
@@ -214,16 +242,18 @@ class FFmpeg(Backend):
         return out
 
     def _still(self, src, dst, index, opts: Options):
+        size = "," + _scale(opts.resize) if opts.resize else ""
         self._ffmpeg([src], ["-map", f"0:{index}", "-frames:v", "1", "-update", "1",
-                             "-vf", "scale='if(sar,iw*sar,iw)':ih,setsar=1", *STILL[dst.suffix[1:].lower()], dst], opts)
+                             "-vf", "scale='if(sar,iw*sar,iw)':ih,setsar=1" + size, *STILL[dst.suffix[1:].lower()], dst], opts)
         return expect(dst)
 
     def _gif(self, src, dst, index, opts: Options):
         """Two passes: with a single one ffmpeg holds every frame in RAM until the palette is ready."""
         palette = dst.with_name("palette.png")
-        self._ffmpeg([src], ["-map", f"0:{index}", "-vf", f"{GIF_SCALE},palettegen", "-frames:v", "1",
+        look = f"fps=12,{_scale(opts.resize)}" if opts.resize else GIF_SCALE
+        self._ffmpeg([src], ["-map", f"0:{index}", "-vf", f"{look},palettegen", "-frames:v", "1",
                              "-update", "1", palette], opts)
-        self._ffmpeg([src, palette], ["-lavfi", f"[0:{index}]{GIF_SCALE}[a];[a][1:v]paletteuse",
+        self._ffmpeg([src, palette], ["-lavfi", f"[0:{index}]{look}[a];[a][1:v]paletteuse",
                                       "-loop", "0", dst], opts)
         palette.unlink()
         return expect(dst)

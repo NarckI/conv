@@ -125,6 +125,12 @@ class Pandoc(Backend):
             dst.append("pdf")
         return [x for s in src for d in dst for x in self._e([s], [d], self._cost(s, d))]
 
+    def possible(self):
+        if self.available():
+            return self.edges()
+        fmts = [e for e, f in PANDOC_FMT.items() if f]
+        return [x for s in fmts if s != "txt" for d in fmts for x in self._e([s], [d], self._cost(s, d))]
+
     @staticmethod
     def _cost(s: str, d: str) -> float:
         # pandoc keeps the text but not the look: leave office -> office/pdf to LibreOffice when it's there

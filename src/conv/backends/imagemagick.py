@@ -17,6 +17,8 @@ NAME_MAP = {"JPEG": "jpg", "TIFF": "tiff", "ICO": "ico", "HEIC": "heic", "PNM": 
 ANIMATED = {"gif", "webp", "tiff", "avif"}   # keep all frames when converting between these
 NO_ALPHA = {"jpg", "bmp", "pcx", "ppm", "pgm", "pbm", "pnm", "hdr"}
 ICO_SIZES = [256, 128, 64, 48, 32, 16]
+LOSSY = {"jpg", "webp", "avif", "heic", "jxl"}     # formats with a quality setting
+USUAL = set("png jpg webp bmp gif tiff ico tga ppm pgm pbm pnm avif heic psd jp2 pcx".split())
 MAGIC_CHARS = re.compile(r"[%*?\[\]{}]")      # magick expands these in file names
 
 
@@ -79,6 +81,12 @@ class ImageMagick(Backend):
     def available(self):
         return bool(_bin())
 
+    def possible(self):
+        return self.edges() if self.available() else self._e(sorted(USUAL), sorted(USUAL))
+
+    def accepts(self, src, dst, option):
+        return (option == "quality" and dst in LOSSY) or (option == "resize" and dst != "ico")
+
     def edges(self):
         rd, wr = _formats()
         # svg rendering via magick's internal renderer is crude; let it be a fallback
@@ -108,12 +116,18 @@ class ImageMagick(Backend):
             elif s == "tiff" and d != "ico":        # every page (but not embedded thumbnails) becomes a file
                 pages = [str(i) for i, f in enumerate(frames) if f[2] != "REDUCEDIMAGE"]
                 pick = f"[{','.join(pages or ['0'])}]"
+            if opts.resize:
+                if not pick and "-coalesce" not in args and s in ("gif", "webp"):
+                    args = ["-coalesce", *args]     # frames that only hold what changed can't be scaled one by one
+                a, b = opts.resize
+                # ">" = only ever make it smaller
+                args += ["-resize", f"{b}%" if a == "%" else f"{a or ''}x{b or ''}>"]
             if d in NO_ALPHA:
                 args += ["-background", "white", "-alpha", "remove", "-alpha", "off"]
             if d == "ico":
                 args += self._ico(s, frames)
-            if d == "jpg":
-                args += ["-quality", "92"]
+            if d == "jpg" or (opts.quality and d in LOSSY):
+                args += ["-quality", str(opts.quality or 92)]
             if "," in pick:
                 out = ["+adjoin", f"out-%05d.{d}"]
             else:

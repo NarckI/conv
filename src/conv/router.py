@@ -4,6 +4,7 @@ from __future__ import annotations
 import heapq
 import itertools
 from collections import defaultdict
+from dataclasses import replace
 
 from .backends import ALL, Backend, Edge
 from .formats import NO_INTERMEDIATE, families
@@ -24,12 +25,15 @@ def denied(sf: frozenset[str], df: frozenset[str]) -> bool:
 
 
 class Router:
-    def __init__(self, backends: list[Backend] | None = None):
-        self.backends = [b for b in (backends if backends is not None else ALL) if b.available()]
+    def __init__(self, backends: list[Backend] | None = None, everything: bool = False):
+        """With everything=True, tools that aren't installed take part too, at a price that keeps them a last resort."""
+        self.known = backends if backends is not None else ALL
+        self.backends = [b for b in self.known if everything or b.available()]
         self.graph: dict[str, list[Edge]] = defaultdict(list)
         for b in self.backends:
-            for e in b.edges():
-                self.graph[e.src].append(e)
+            have = {(e.src, e.dst) for e in b.edges()} if b.available() else set()
+            for e in b.possible() if everything else b.edges():
+                self.graph[e.src].append(e if not everything or (e.src, e.dst) in have else replace(e, cost=e.cost + 100))
         # keep only the cheapest edge per (src, dst)
         for src, edges in self.graph.items():
             best: dict[str, Edge] = {}
@@ -66,6 +70,20 @@ class Router:
                 if e.dst != dst and (last or (e.dst not in HUBS and not families(e.dst) & ok)):
                     continue
                 heapq.heappush(heap, (cost + e.cost + HOP_PENALTY, next(tie), e.dst, path + [e]))
+        return None
+
+    def missing(self, src: str, dst: str) -> list[str]:
+        """Tools to install before src -> dst works, or [] when that wouldn't help."""
+        here = {b.name: {(e.src, e.dst) for e in b.edges()} for b in self.backends}
+        route = Router(self.known, everything=True).route(src, dst) or []
+        return list(dict.fromkeys(e.backend.name for e in route if (e.src, e.dst) not in here.get(e.backend.name, ())))
+
+    def same(self, ext: str, option: str) -> Edge | None:
+        """A step from a format to itself, for changing only the size or quality."""
+        for b in self.backends:
+            edges = b.edges()
+            if (b.accepts(ext, ext, option) and any(e.src == ext for e in edges) and any(e.dst == ext for e in edges)):
+                return Edge(ext, ext, 1, b)
         return None
 
     def targets(self, src: str) -> dict[str, list[Edge]]:

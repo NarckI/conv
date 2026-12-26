@@ -23,6 +23,9 @@ MUPDF_LOCK = threading.Lock()
 class Options:
     dpi: int = 150
     verbose: bool = False
+    quality: int | None = None      # 1-100, pictures
+    crf: int | None = None          # video: lower is better and bigger
+    resize: tuple | None = None     # ("%", 50) or (width, height); 0 = no limit on that side
     extra: dict = field(default_factory=dict)
 
 
@@ -49,6 +52,14 @@ class Backend:
 
     def edges(self) -> list[Edge]:
         raise NotImplementedError
+
+    def possible(self) -> list[Edge]:
+        """What it would offer when fully installed, for "install X" hints. Only differs where edges() asks the tool."""
+        return self.edges()
+
+    def accepts(self, src: str, dst: str, option: str) -> bool:
+        """Whether converting src -> dst can use this option (quality, crf or resize)."""
+        return False
 
     def convert(self, src: Path, dst: Path, opts: Options) -> list[Path]:
         """Write dst (or several files next to it) and return the produced files."""

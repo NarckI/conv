@@ -145,6 +145,9 @@ class PyMuPDF(Backend):
             e += self._e(["pdf"], ["md"], 1)
         return e
 
+    def accepts(self, src, dst, option):
+        return option == "quality" and src == "pdf" and dst == "jpg"
+
     def convert(self, src, dst, opts: Options):
         s, d = src.suffix[1:].lower(), dst.suffix[1:].lower()
         lang = opts.extra.get("lang", "eng")
@@ -202,6 +205,6 @@ class PyMuPDF(Backend):
             outs = []
             for i, page in enumerate(doc, 1):
                 out = dst if doc.page_count == 1 else dst.with_name(f"{dst.stem}-{i:0{width}d}{dst.suffix}")
-                page.get_pixmap(dpi=opts.dpi).save(str(out))
+                page.get_pixmap(dpi=opts.dpi).save(str(out), jpg_quality=opts.quality or 95)
                 outs.append(out)
         return outs

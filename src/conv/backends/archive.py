@@ -113,10 +113,13 @@ class Archive(Backend):
     def available(self):
         return True
 
-    def edges(self):
+    def possible(self):
+        return self.edges(seven=True)
+
+    def edges(self, seven=None):
         rd = ["zip", *TAR_MODES]
         wr = ["zip", *TAR_MODES]
-        if _seven():
+        if seven or _seven():
             rd += ["7z", "rar"]
             wr += ["7z"]
         return self._e(rd, wr, 1)

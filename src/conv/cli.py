@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +26,8 @@ EPILOG = """examples:
   conv report.pdf -t docx           PDF to Word (pdf2docx)
   conv slides.pptx -t pdf           office files via LibreOffice
   conv notes.md -t docx             markup via pandoc
+  conv *.jpg -t jpg --resize 1600 --quality 80 -o small/
+                                    smaller copies of pictures
   conv photo.png                    list what a file can become
   conv report.pdf -t odt -n         show the route without converting
   conv --formats                    every format and its targets
@@ -47,6 +50,18 @@ def int_between(low: int, high: int | None = None):
             raise argparse.ArgumentTypeError(f"must be {low} to {high}" if high else f"must be {low} or more")
         return n
     return parse
+
+
+def size(text: str) -> tuple:
+    """--resize: 50% | 1600 (width) | x1080 (height) | 1600x1200 (fit inside)."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)%", text)
+    if m and 0 < float(m[1]) <= 1000:
+        return "%", float(m[1])
+    m = re.fullmatch(r"(\d{1,5})?(?:[xX](\d{1,5})?)?", text)
+    w, h = (int(m[1] or 0), int(m[2] or 0)) if m else (0, 0)
+    if not w and not h:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a size; use 50%, 1600 (width), x1080 (height) or 1600x1200")
+    return w, h
 
 
 def route_str(route) -> str:
@@ -123,6 +138,13 @@ def main(argv=None) -> int:
     p.add_argument("-n", "--dry-run", action="store_true", help="show the route only")
     p.add_argument("--dpi", type=int_between(1, MAX_DPI), default=150,
                    help="resolution for PDF -> image (default: %(default)s)")
+    p.add_argument("--resize", type=size, metavar="SIZE",
+                   help="pictures and video: 50%%, 1600 (width), x1080 (height) or 1600x1200 (fit inside); "
+                        "keeps the shape, and only a percentage can enlarge")
+    p.add_argument("--quality", type=int_between(1, 100), metavar="1-100",
+                   help="jpg, webp, avif, heic pictures: lower is smaller (jpg default: 92)")
+    p.add_argument("--crf", type=int_between(0, 63), metavar="N",
+                   help="video quality: lower is better and bigger (default: 20, webm 32)")
     p.add_argument("--lang", default="eng", help="OCR language for tesseract (default: eng)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the commands being run")
     p.add_argument("--formats", action="store_true", help="list every supported conversion")
@@ -205,13 +227,14 @@ def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     if not target:
         p.error("argument -t/--to: give a format, e.g. -t pdf")
     a.files = unique(a.files)
-    opts = Options(dpi=a.dpi, verbose=a.verbose, extra={"lang": a.lang})
+    opts = Options(dpi=a.dpi, verbose=a.verbose, quality=a.quality, crf=a.crf, resize=a.resize,
+                   extra={"lang": a.lang})
 
     if a.dry_run:
         bad = 0
         for f in a.files:
             try:
-                print(f"{f}: {route_str(plan(router, f, target))}")
+                print(f"{f}: {route_str(plan(router, f, target, opts))}")
             except ConversionError as e:
                 print(f"{f}: error: {e}", file=sys.stderr)
                 bad += 1
@@ -239,7 +262,7 @@ def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
     ready = []
     for f in a.files:
         try:
-            reserve(router, f, target, a.outdir, batch)
+            reserve(router, f, target, a.outdir, batch, opts)
             ready.append(f)
         except (ConversionError, OSError) as e:
             done += 1

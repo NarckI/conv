@@ -49,6 +49,8 @@ version is out. Turn that off with `CONV_NO_UPDATE_CHECK=1`.
     conv *.heic -t jpg -o out/           # batch, 4 files in parallel (-j N)
     conv report.pdf -t docx              # PDF -> Word
     conv report.pdf -t png --dpi 200     # one PNG per page
+    conv *.jpg -t jpg --resize 1600 --quality 80 -o small/   # smaller copies of pictures
+    conv video.mov -t mp4 --resize x720 --crf 28             # smaller video
     conv notes.md -t pdf
     conv data.json -t xlsx
     conv photo.png                       # list what it can become
@@ -61,6 +63,9 @@ Two inputs that would become the same file (`a.png a.bmp -t jpg`) are reported, 
 
 Good to know:
 
+- `--resize` takes `50%`, `1600` (width), `x1080` (height) or `1600x1200` (fit inside). It keeps the shape, and only a percentage can enlarge.
+- `--quality 1-100` is for jpg, webp, avif and heic; `--crf` is for video (lower is better and bigger). An option that would do nothing is refused.
+- If a conversion needs a tool you don't have, the error says which one and how to install it.
 - Video and audio that already fit the target are copied, not re-encoded (e.g. H.264 MKV -> MP4): fast, no quality loss.
 - Workbooks become one CSV per sheet, multi-page TIFFs and PDFs one image per page (`name-1.png`, `name-2.png`, ...).
 - Scanned PDFs are read with OCR when Tesseract is installed (`--lang` picks the language).
