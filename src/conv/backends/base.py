@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -102,6 +103,20 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     proc.kill()
 
 
+def _communicate(proc, timeout, stop):
+    """A window can cancel a long-running tool without sending Ctrl-C to the whole app."""
+    if stop is None:
+        return proc.communicate(timeout=timeout)
+    deadline = time.monotonic() + timeout
+    while not stop.is_set():
+        try:
+            return proc.communicate(timeout=min(0.2, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise
+    raise ConversionError("interrupted")  # run() kills this tool and its children
+
+
 def run(cmd: list, opts: Options, timeout: int = 3600, cwd=None, env=None) -> subprocess.CompletedProcess:
     """Run a tool quietly. Raises ConversionError (with .returncode when the tool ran and failed)."""
     if not cmd[0]:
@@ -117,7 +132,7 @@ def run(cmd: list, opts: Options, timeout: int = 3600, cwd=None, env=None) -> su
         raise ConversionError(f"could not run {name}: {e.strerror or e}") from e
     with proc:
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = _communicate(proc, timeout, opts.extra.get("stop"))
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
             raise ConversionError(f"{name} timed out after {timeout}s")

@@ -108,6 +108,13 @@ def test_same_file_listed_twice_is_converted_once(tmp_path, use, capsys, monkeyp
     assert len(fake.calls) == 1
 
 
+def test_repeated_input_keeps_its_place_in_a_name_clash(tmp_path, use):
+    use(Fake(IMG))
+    first, second = write(tmp_path / "a.png", "first"), write(tmp_path / "a.bmp", "second")
+    assert cli.main([str(first), str(second), str(first), "-t", "jpg"]) == 1
+    assert (tmp_path / "a.jpg").read_text() == "first>jpg"
+
+
 def test_file_that_appears_during_the_conversion_is_kept(tmp_path):
     out = tmp_path / "a.jpg"
     r = Router([Fake(IMG, hook=lambda s, d: out.write_text("mine"))])

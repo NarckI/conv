@@ -36,6 +36,52 @@ The converters (LibreOffice, ffmpeg, ImageMagick, ...) are found on PATH or in t
 install folders (`C:\Program Files\...`, `/Applications/...`), so GUI installers work too.
 `conv --doctor` lists what's missing and the exact install command for your OS.
 
+## Optional desktop window
+
+The command line works without the window. To add it, run the usual installer above,
+then run the commands for your system from the conv folder.
+
+**Debian / Ubuntu**
+
+    sudo apt install python3-tk
+    .venv/bin/python -m pip install -e ".[gui]"
+
+**macOS** (with the installer's Homebrew Python)
+
+    brew install python-tk@3.12
+    .venv/bin/python -m pip install -e ".[gui]"
+
+**Windows** (include Tcl/Tk when installing Python)
+
+    .venv\Scripts\python.exe -m pip install -e ".[gui]"
+
+Start with `conv --gui` or `conv --gui report.pdf`. For a shortcut, use the full path to
+`.venv/bin/conv-gui` on Linux or macOS. On Windows, right-click
+`.venv\Scripts\conv-gui.exe` in File Explorer and create a shortcut.
+
+On Debian you can add **conv File Converter** to the applications menu once, from the conv folder.
+
+    mkdir -p ~/.local/share/applications
+    cat > ~/.local/share/applications/conv.desktop <<EOF
+    [Desktop Entry]
+    Type=Application
+    Name=conv File Converter
+    Exec="$PWD/.venv/bin/conv-gui" %F
+    Icon=document-save-as
+    Terminal=false
+    Categories=Utility;
+    EOF
+
+Drop files into the window or click **Add files**. **Convert to** lists only formats
+that the installed tools can make from every file. Use **Remove** to take selected
+files out of the list. **Browse** changes the save folder for the whole batch.
+It starts in the first file's folder.
+
+Click **Convert** to run one file at a time. Double-click a row for details.
+**Cancel** stops the batch and keeps finished files. **Open folder** shows the results.
+Existing files are protected unless you tick **Replace existing files** for that run
+(like `-y`). Even then, conv protects the inputs and reports duplicate output names.
+
 ## Update
     conv --update          # install the latest GitHub release
     conv --check-update    # only check

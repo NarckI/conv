@@ -45,11 +45,12 @@ def _key(path: Path) -> str:
 class Batch:
     """State shared by the files of one run, so parallel jobs can't overwrite each other's work."""
 
-    def __init__(self, inputs=()):
+    def __init__(self, inputs=(), *, stop=None, on_step=None):
         self.lock = threading.Lock()
         self.inputs = {_key(p) for p in inputs}
         self.owners: dict[str, Path] = {}  # output path -> input that will write it
-        self.stop = threading.Event()
+        self.stop = stop if stop is not None else threading.Event()
+        self.on_step = on_step
         self.temps: set[Path] = set()
 
     def claim(self, out: Path, src: Path) -> None:
@@ -329,6 +330,8 @@ def _run_route(route: list[Edge], src: Path, tmp: Path, opts: Options, batch: Ba
     produced: list[Path] = []
     for i, edge in enumerate(route):
         batch.check()
+        if batch.on_step:
+            batch.on_step(src, i + 1, len(route), edge)
         step_dir = tmp / f"step{i}"
         step_dir.mkdir()
         # backends see canonical extensions; the requested spelling is applied at the end

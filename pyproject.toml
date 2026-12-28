@@ -13,10 +13,14 @@ dependencies = ["pdf2docx>=0.5.8", "pymupdf", "pymupdf4llm>=2.2", "PyYAML", "mar
 
 [project.optional-dependencies]
 test = ["pytest"]
+gui = ["tkinterdnd2>=0.4.2"]
 
 [project.scripts]
 conv = "conv.cli:main"
 pdf2doc = "conv.cli:pdf2doc_main"
+
+[project.gui-scripts]
+conv-gui = "conv.gui:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "conv.__version__"}

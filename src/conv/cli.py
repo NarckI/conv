@@ -151,6 +151,7 @@ def main(argv=None) -> int:
                    help="with -t pdf: make scanned pages searchable (needs ocrmypdf); pages with text stay as they are")
     p.add_argument("--lang", default="eng", help="OCR language for tesseract, e.g. eng, fil or eng+fil (default: eng)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the commands being run")
+    p.add_argument("--gui", action="store_true", help="open the file converter window (needs the gui extra)")
     p.add_argument("--formats", action="store_true", help="list every supported conversion")
     p.add_argument("--doctor", action="store_true", help="show installed and missing converters")
     p.add_argument("--update", action="store_true", help="update conv to the latest version on GitHub")
@@ -167,6 +168,9 @@ def main(argv=None) -> int:
         return check_update()
     if WINDOWS:
         a.files = expand_globs(a.files)
+    if a.gui:
+        from .gui import main as gui_main
+        return gui_main(a.files)
 
     notice = Notice()
     try:
@@ -208,8 +212,11 @@ def expand_globs(files: list[Path]) -> list[Path]:
 
 
 def unique(files: list[Path]) -> list[Path]:
-    """Drop files that were listed twice (a.png ./a.png)."""
-    return list({f.parent.resolve() / f.name: f for f in reversed(files)}.values())[::-1]
+    """Keep the first occurrence and its place in the output reservation order."""
+    first = {}
+    for f in files:
+        first.setdefault(f.parent.resolve() / f.name, f)
+    return list(first.values())
 
 
 def run(p: argparse.ArgumentParser, a: argparse.Namespace) -> int:
