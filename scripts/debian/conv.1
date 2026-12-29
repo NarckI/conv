@@ -1,0 +1,46 @@
+.TH CONV 1 "" "conv" "User Commands"
+.SH NAME
+conv, conv\-gui, pdf2doc \- convert files using local tools
+.SH SYNOPSIS
+.B conv
+.RI [ options ] " file" ...
+.RB [ \-t " format" ]
+.br
+.B conv\-gui
+.RI [ file ...]
+.br
+.B pdf2doc
+.I file.pdf
+.RB [ \-f " docx|odt" ]
+.RB [ \-o " directory" ]
+.SH DESCRIPTION
+With no target format, conv lists the formats available for each input.
+With a target, it converts the files and saves the results beside them.
+It can combine several tools to make a conversion.
+Existing files are protected by default.
+.PP
+Use conv\-gui or conv \-\-gui to open the desktop window.
+You can drop files into it or pass them on the command line.
+The pdf2doc command converts PDF files to DOCX by default.
+.SH OPTIONS
+.TP
+.BI \-t " format"
+Choose a target extension, for example png or pdf.
+.TP
+.BI \-o " directory"
+Save results in this folder.
+.TP
+.B \-y
+Replace existing output files.
+.TP
+.B \-n
+Show the conversion steps without writing files.
+.TP
+.B \-\-doctor
+List available converters and how to install missing tools.
+.TP
+.B \-\-help
+Show all command line options and examples.
+.SH UPDATES
+Install a newer Debian package with apt.
+The packaged command does not update itself.

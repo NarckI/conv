@@ -18,7 +18,7 @@ from .engine import Batch, clean_target, convert, plan, reserve, temp_root
 from .formats import FAMILIES, canon, family, split_name
 from .router import Router
 from .system import WINDOWS, install_all_hint, install_hint, os_name
-from .updater import Notice, check as check_update, update as do_update
+from .updater import DEBIAN, Notice, check as check_update, update as do_update
 
 EPILOG = """examples:
   conv video.webm -t mp4            convert one file
@@ -34,7 +34,7 @@ EPILOG = """examples:
   conv report.pdf -t odt -n         show the route without converting
   conv --formats                    every format and its targets
   conv --doctor                     which tools are installed / missing
-  conv --update                     update conv itself from GitHub
+  conv --gui                        open the file converter window
 """
 
 
@@ -151,11 +151,13 @@ def main(argv=None) -> int:
                    help="with -t pdf: make scanned pages searchable (needs ocrmypdf); pages with text stay as they are")
     p.add_argument("--lang", default="eng", help="OCR language for tesseract, e.g. eng, fil or eng+fil (default: eng)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the commands being run")
-    p.add_argument("--gui", action="store_true", help="open the file converter window (needs the gui extra)")
+    p.add_argument("--gui", action="store_true", help="open the file converter window" +
+                   ("" if DEBIAN else " (needs the gui extra)"))
     p.add_argument("--formats", action="store_true", help="list every supported conversion")
     p.add_argument("--doctor", action="store_true", help="show installed and missing converters")
-    p.add_argument("--update", action="store_true", help="update conv to the latest version on GitHub")
-    p.add_argument("--check-update", action="store_true", help="only check whether an update exists")
+    p.add_argument("--update", action="store_true", help="show how to update the .deb with apt" if DEBIAN
+                   else "update conv to the latest version on GitHub")
+    p.add_argument("--check-update", action="store_true", help="check for a newer release on GitHub")
     p.add_argument("-V", "--version", action="version", version=f"conv {__version__}")
     a = p.parse_intermixed_args(argv)  # allows `conv a.png -t jpg b.png`
     for stream in (sys.stdout, sys.stderr):  # odd file names must not crash a Windows console

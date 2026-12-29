@@ -1,0 +1,15 @@
+Package: conv
+Version: {version}
+Section: utils
+Priority: optional
+Architecture: {arch}
+Maintainer: {maintainer}
+Installed-Size: {size}
+Depends: python3 (>= 3.13), python3 (<< 3.14), python3-tk, python3-yaml, python3-markdown, python3-docx, python3-fire, python3-fonttools, python3-numpy, python3-opencv, python3-networkx, python3-psutil, python3-tabulate, python3-flatbuffers, python3-packaging, python3-protobuf, libc6, libgcc-s1, libstdc++6, libx11-6, libxcursor1, procps
+Recommends: libreoffice-writer, libreoffice-calc, libreoffice-impress, libreoffice-draw, ffmpeg, imagemagick, pandoc, 7zip, xdg-utils
+Suggests: calibre, tesseract-ocr, ocrmypdf, libheif-plugins-all
+Homepage: https://github.com/NarckI/conv
+Description: local file converter with a command line and desktop window
+ Convert documents, pictures, media, archives and data files. conv finds
+ a route through installed tools and can combine several conversion steps.
+ Run conv --doctor to see which tools are available.

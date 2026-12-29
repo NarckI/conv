@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=conv File Converter
+Comment=Convert files between formats
+Exec=conv-gui %F
+Icon=conv
+Terminal=false
+Categories=Utility;
+Keywords=convert;PDF;documents;images;media;

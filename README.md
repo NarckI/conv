@@ -36,9 +36,44 @@ The converters (LibreOffice, ffmpeg, ImageMagick, ...) are found on PATH or in t
 install folders (`C:\Program Files\...`, `/Applications/...`), so GUI installers work too.
 `conv --doctor` lists what's missing and the exact install command for your OS.
 
+## Debian 13 package
+
+You can also build a local package on Debian 13 (amd64 or arm64). You need
+`dpkg`, `binutils`, `python3` and `python3-pip`. Run this as a regular user from the source folder.
+
+    ./scripts/build-deb.py
+
+The script builds the current source, including local edits. It takes the version
+from `src/conv/__init__.py` and prints the path to the package in `dist/`.
+To install or update, run `apt install ./dist/conv_VERSION_ARCH.deb` as root,
+using the actual filename. For a rebuild of the same version, use `apt install --reinstall`.
+
+The package includes `conv`, `pdf2doc`, `conv-gui` and **conv File Converter** in
+the applications menu. Start the window there or run `conv --gui`. If you also
+have the older installer's shortcuts, use `/usr/bin/conv` to select the package.
+A local `~/.local/share/applications/conv.desktop` takes precedence over the system entry.
+
+- **Depends** includes Tk so the window works even with `--no-install-recommends`,
+  plus Python and the libraries for built-in conversions.
+- **Recommends** includes LibreOffice, ffmpeg, ImageMagick, pandoc and 7zip for
+  common conversions, plus xdg-utils for **Open folder**. You can skip these
+  with `--no-install-recommends` and add them as needed.
+- **Suggests** covers extra ebook, OCR and HEIF support (calibre, Tesseract,
+  OCRmyPDF and HEIF plugins). Use `conv --doctor` to check available converters.
+
+The build downloads wheels from PyPI and checks the hashes in `scripts/debian/wheels.txt`.
+It puts pdf2docx, tkinterdnd2, PyMuPDF, pymupdf4llm, pymupdf-layout and ONNX Runtime
+in `/usr/lib/conv`. Debian 13 lacks some of these packages. Its PyMuPDF is too old
+and its ONNX Runtime prints errors during PDF to Markdown conversion.
+The PyMuPDF wheel includes its own copies of several libraries. To update these
+copies, update the wheel versions and hashes and rebuild the package.
+The package leaves the system Python folders and your virtual environment alone.
+For an offline build, set `PIP_NO_INDEX=1` and `PIP_FIND_LINKS` to a folder with the listed wheels.
+
 ## Optional desktop window
 
-The command line works without the window. To add it, run the usual installer above,
+The Debian package already includes the window. For the other installers,
+the command line works without the window. To add it, run the usual installer above,
 then run the commands for your system from the conv folder.
 
 **Debian / Ubuntu**
@@ -83,6 +118,12 @@ Existing files are protected unless you tick **Replace existing files** for that
 (like `-y`). Even then, conv protects the inputs and reports duplicate output names.
 
 ## Update
+For a Debian package, install the newer `.deb` with apt as described above.
+`conv --update` prints instructions and exits with code 1. The package skips
+daily checks. You can still run `conv --check-update` to check GitHub releases.
+
+For other installs, use these commands.
+
     conv --update          # install the latest GitHub release
     conv --check-update    # only check
 

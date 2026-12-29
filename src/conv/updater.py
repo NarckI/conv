@@ -1,7 +1,8 @@
 """Self-update from GitHub, plus a once-a-day "new version available" notice.
 
 Updates follow GitHub *releases* (tags like v0.3.0), not every commit on main.
-Two kinds of install:
+Three kinds of install:
+- a Debian package: leave updates to apt;
 - a git clone (the install scripts make one): fast-forward `main` to the release tag, then
   reinstall only if pyproject.toml changed;
 - anything else (zip download, pip): `pip install --upgrade` from the release's source zip.
@@ -31,6 +32,9 @@ LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 CHECK_EVERY = 24 * 3600
 STATE_FILE = "update.json"
 LAUNCHERS = ("conv.exe", "pdf2doc.exe")
+DEBIAN = Path(__file__).with_name("deb-installed").is_file()
+DEB_UPDATE = ("To update conv, get or build the newer .deb and run "
+              "'apt install ./conv_VERSION_ARCH.deb' as root, using the actual filename.")
 
 
 class UpdateError(Exception):
@@ -167,13 +171,17 @@ def check(out=print) -> int:
         return 1
     save_state(latest)
     if is_newer(latest):
-        out(f"conv {latest} is available (you have {__version__}). Run: conv --update")
+        hint = DEB_UPDATE if DEBIAN else "Run: conv --update"
+        out(f"conv {latest} is available (you have {__version__}). {hint}")
         return 10
     out(f"conv {__version__} is up to date.")
     return 0
 
 
 def update(out=print) -> int:
+    if DEBIAN:
+        out(DEB_UPDATE)
+        return 1
     root = repo_root()
     try:
         if root and shutil.which("git"):
@@ -242,7 +250,7 @@ class Notice:
     """Refresh the cached latest version at most once a day; tell the user at the end of a run."""
 
     def __init__(self):
-        self.enabled = not os.environ.get("CONV_NO_UPDATE_CHECK") and sys.stderr.isatty()
+        self.enabled = not DEBIAN and not os.environ.get("CONV_NO_UPDATE_CHECK") and sys.stderr.isatty()
         self.thread: threading.Thread | None = None
         if not self.enabled:
             return

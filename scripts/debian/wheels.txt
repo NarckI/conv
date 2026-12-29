@@ -1,0 +1,15 @@
+# Debian 13's python3-pymupdf is too old for pdf2docx and pymupdf4llm.
+# PyMuPDF 2.2 includes the layout and 4llm modules. The two small wheels
+# supply their distribution metadata. Hashes cover amd64 and arm64.
+pymupdf==2.2 \
+    --hash=sha256:62f4e616192d86419f94ce59c9de498e5f735c682908488c1305f4acec8b0dc0 \
+    --hash=sha256:c682ff3c7a3ee82364409590f970e66a208774564c6bec642c699797351824b7
+pymupdf4llm==2.2 --hash=sha256:0e453094d318c5b21cd86ff328383b217d432b8b5c22869adbea823ea2303c27
+pymupdf-layout==2.2 --hash=sha256:098d17df7d7904fe1454a7d605539fd1d9098b876fd881b922fd9f8367245d5c
+pdf2docx==0.5.13 --hash=sha256:a293e9e78d89b12a4a43fcefba1346de220681c3daf20b8a7d3e1fce77f0fe97
+tkinterdnd2==0.7.0 --hash=sha256:f93d4f5ad439648ba1673f15db3e271cdd08f075c87f43553ffcdde4e634a717
+# Debian's 1.21 emits duplicate schema errors during PDF to Markdown.
+# 1.26 still supports Debian 13's python3-protobuf.
+onnxruntime==1.26.0 \
+    --hash=sha256:c07af6fc6d5557835f2b6ee7a96d8b3235d0c57a8e230efdedaee106a8a3cbc6 \
+    --hash=sha256:bdbed8cf3b672b66acb032f33a253bc27f42bce6ece48ae3fab4fa483a5e96e0
